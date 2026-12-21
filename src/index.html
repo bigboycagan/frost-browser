@@ -226,11 +226,11 @@ body.inactive .traffic button { background: var(--fill); }
 .downloads-btn { position: relative; }
 .downloads-btn .dot { position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
-.viewport { position: absolute; inset: var(--toolbar-h) 0 0 0; }
+.viewport { position: absolute; inset: calc(var(--toolbar-h) + var(--strip-h, 0px)) 0 0 0; }
 .split-handle { position: fixed; width: 8px; margin-left: -4px; cursor: col-resize; z-index: 5; display: none; }
 .split-handle::after { content: ""; position: absolute; left: 3px; top: 50%; height: 40px; margin-top: -20px; width: 2px; border-radius: 2px; background: var(--fg, #fff); opacity: .35; }
 body.split-on .split-handle { display: block; }
-.page { position: absolute; inset: var(--toolbar-h) 0 0 0; overflow-y: auto; user-select: text; }
+.page { position: absolute; inset: calc(var(--toolbar-h) + var(--strip-h, 0px)) 0 0 0; overflow-y: auto; user-select: text; }
 .page-inner { width: min(720px, 88%); margin: 0 auto; padding: 56px 0 72px; }
 
 /* Baslangic sayfasi */
@@ -381,7 +381,23 @@ body.split-on .split-handle { display: block; }
 .toast button { color: var(--accent); font-weight: 600; }
 
 /* ---------------- Tam ekran ---------------- */
-body.fullscreen .sidebar, body.fullscreen .toolbar { display: none; }
+body.fullscreen .sidebar, body.fullscreen .toolbar, body.fullscreen .tabstrip { display: none; }
+/* Sekmeler ustte: kenar cubugu kapanir, sekmeler araç çubuğunun altinda yatay dizilir */
+.sidebar { overflow: hidden; }
+body.tabs-top .sidebar { padding: 0; }
+.toolbar .traffic { display: none; margin-right: 8px; }
+body.tabs-top .toolbar .traffic { display: flex; }
+.tabstrip { position: absolute; z-index: 3; left: 0; right: 0; top: var(--toolbar-h); height: var(--strip-h, 0px); overflow: hidden;
+  display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--toolbar); box-shadow: 0 0.5px 0 var(--edge); }
+.tabstrip-tabs { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.strip-tab { flex: 0 1 180px; min-width: 70px; height: 26px; display: flex; align-items: center; gap: 7px; padding: 0 4px 0 9px; border-radius: 7px; color: var(--label-2); font-size: 12px; }
+.strip-tab:hover { background: var(--fill-3); }
+.strip-tab.active { background: var(--fill-2); color: var(--label); }
+.strip-tab .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.strip-tab .x { width: 18px; height: 18px; border-radius: 5px; opacity: 0; display: grid; place-items: center; }
+.strip-tab:hover .x, .strip-tab.active .x { opacity: .7; }
+.strip-tab .x:hover { background: var(--fill); opacity: 1; }
+.tabstrip .icon-btn { width: 24px; height: 24px; flex-shrink: 0; }
 body.fullscreen .viewport, body.fullscreen .page { inset: 0; }
 body.fullscreen .content { margin: 0; border-radius: 0; }
 
@@ -519,6 +535,7 @@ body.light-mode .welcome-panel::after, body.light-mode .welcome-panel::before { 
     <div class="section-head">
       <span class="section-label" data-i18n="tabs"></span>
       <span style="display:flex;gap:2px">
+        <button class="icon-btn pressable" id="tabs-collapse" data-i18n-title="tabsTop" data-icon="sidebar"></button>
         <button class="icon-btn pressable" id="new-private" data-i18n-title="newPrivateKbd" data-icon="mask"></button>
         <button class="icon-btn pressable" id="new-tab" data-i18n-title="newTabKbd" data-icon="plus"></button>
       </span>
@@ -542,6 +559,11 @@ body.light-mode .welcome-panel::after, body.light-mode .welcome-panel::before { 
   <main class="content" id="content">
     <header class="toolbar" data-tauri-drag-region>
       <div class="toolbar-left" data-tauri-drag-region>
+        <div class="traffic">
+          <button class="close" data-win="close" data-i18n-title="win.close"><svg viewBox="0 0 8 8"><path d="m1.5 1.5 5 5m0-5-5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
+          <button class="min" data-win="min" data-i18n-title="win.min"><svg viewBox="0 0 8 8"><path d="M1.2 4h5.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
+          <button class="max" data-win="max" data-i18n-title="win.max"><svg viewBox="0 0 8 8"><path d="M1.5 3.8V1.5h2.3zM6.5 4.2v2.3H4.2z" fill="currentColor"/></svg></button>
+        </div>
         <button class="icon-btn pressable" id="btn-back" data-i18n-title="back" data-icon="back"></button>
         <button class="icon-btn pressable" id="btn-forward" data-i18n-title="forward" data-icon="forward"></button>
         <button class="icon-btn pressable" id="btn-reload" data-i18n-title="reload" data-icon="reload"></button>
@@ -557,6 +579,12 @@ body.light-mode .welcome-panel::after, body.light-mode .welcome-panel::before { 
       </div>
       <div class="progress" id="progress"></div>
     </header>
+    <div class="tabstrip" id="tabstrip" data-tauri-drag-region>
+      <div class="tabstrip-tabs" id="strip-tabs" data-tauri-drag-region></div>
+      <button class="icon-btn pressable" id="strip-private" data-i18n-title="newPrivateKbd" data-icon="mask"></button>
+      <button class="icon-btn pressable" id="strip-new" data-i18n-title="newTabKbd" data-icon="plus"></button>
+      <button class="icon-btn pressable" id="strip-side" data-i18n-title="tabsSide" data-icon="sidebar"></button>
+    </div>
     <div class="viewport" id="viewport"></div>
     <div class="split-handle" id="split-handle"></div>
     <div class="peek-bar" id="peek-bar" hidden><span id="peek-host"></span><button class="btn" id="peek-open"></button><button class="btn" id="peek-close"></button></div>
@@ -623,7 +651,7 @@ const h = (tag, attrs = {}, ...children) => {
 /* ---------------- Diller ---------------- */
 const I18N = {
   tr: {
-    tabs: "Sekmeler", noTabs: "Açık sekme yok.", newTab: "Yeni sekme", newTabKbd: "Yeni sekme (Ctrl+T)", newPrivateTab: "Yeni gizli sekme", newPrivateKbd: "Yeni gizli sekme (Ctrl+Shift+N)",
+    tabs: "Sekmeler", noTabs: "Açık sekme yok.", newTab: "Yeni sekme", newTabKbd: "Yeni sekme (Ctrl+T)", newPrivateTab: "Yeni gizli sekme", newPrivateKbd: "Yeni gizli sekme (Ctrl+Shift+N)", tabsTop: "Kenar çubuğunu küçült, sekmeler üstte", tabsSide: "Sekmeleri yana al",
     bookmarks: "Yer imleri", history: "Geçmiş", downloads: "İndirmeler", settings: "Ayarlar", menu: "Menü",
     back: "Geri", forward: "İleri", reload: "Yenile", stop: "Durdur", home: "Ana sayfa",
     bookmarkThis: "Yer imlerine ekle (Ctrl+D)", bookmarked: "Yer imlerinden çıkar",
@@ -668,7 +696,7 @@ const I18N = {
     "page.start": "Başlangıç",
   },
   en: {
-    tabs: "Tabs", noTabs: "No open tabs.", newTab: "New tab", newTabKbd: "New tab (Ctrl+T)", newPrivateTab: "New private tab", newPrivateKbd: "New private tab (Ctrl+Shift+N)",
+    tabs: "Tabs", noTabs: "No open tabs.", newTab: "New tab", newTabKbd: "New tab (Ctrl+T)", newPrivateTab: "New private tab", newPrivateKbd: "New private tab (Ctrl+Shift+N)", tabsTop: "Collapse sidebar, tabs on top", tabsSide: "Move tabs to the side",
     bookmarks: "Bookmarks", history: "History", downloads: "Downloads", settings: "Settings", menu: "Menu",
     back: "Back", forward: "Forward", reload: "Reload", stop: "Stop", home: "Home",
     bookmarkThis: "Bookmark this page (Ctrl+D)", bookmarked: "Remove bookmark",
@@ -755,6 +783,7 @@ const ICONS = {
   copy: P("M5.5 5.5h7v7h-7zM3.5 10.5v-7h7", 1.3),
   trash: P("M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5", 1.3),
   pencil: P("m10.5 2.8 2.7 2.7-7.4 7.4H3.1v-2.7Z", 1.3),
+  sidebar: P("M2.5 3.5h11v9h-11zM6.5 3.5v9", 1.3),
   expand: P("M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10", 1.4),
 };
 const icon = (name) => ICONS[name] ?? "";
@@ -818,7 +847,7 @@ async function call(cmd, args, { silent = false } = {}) {
 
 /* ---------------- Ayarlar ve temalar ---------------- */
 let settings = {};
-const DEFAULTS = { lang: "tr", searchEngine: "google", startup: "start", homepage: "", theme: "siyah", lightMode: false, sleepMinutes: 15, downloadDir: "", customThemes: [], sidebarW: 250, firstRunDone: false, adblock: true, proxy: "", proxyOn: false, perfMode: "normal", clipboard: false, sessions: [] };
+const DEFAULTS = { lang: "tr", searchEngine: "google", startup: "start", homepage: "", theme: "siyah", lightMode: false, sleepMinutes: 15, downloadDir: "", customThemes: [], sidebarW: 250, firstRunDone: false, adblock: true, proxy: "", proxyOn: false, perfMode: "normal", clipboard: false, sessions: [], tabsTop: false };
 const S = (k) => settings[k] ?? DEFAULTS[k];
 async function setSetting(key, value) {
   settings[key] = value;
@@ -1612,6 +1641,8 @@ function themeCard(th, selected, onClick, label) {
   return h("button", { class: "theme-card pressable" + (selected ? " selected" : ""), "aria-pressed": String(selected), onclick: onClick }, sw, label);
 }
 function renderSettings(tab) {
+  // Surum uygulamanin kendisinden okunur, elle yazilmaz
+  TAURI?.app?.getVersion?.().then((v) => { const el = $("#app-version"); if (el) el.textContent = `Frost Browser ${v}`; }).catch(() => {});
   const inner = h("div", { class: "page-inner" }, h("h1", { class: "page-title" }, t("settings")));
   const section = (id, title, ...rows) => inner.append(h("div", { class: "group-title", id }, title), h("div", { class: "group" }, ...rows));
 
@@ -1735,7 +1766,7 @@ function renderSettings(tab) {
   }).catch(() => {});
 
   section("sec-about", t("set.about"),
-    h("div", { class: "row" }, h("div", { class: "grow" }, t("set.version")), h("span", { class: "sub" }, "Frost Browser 0.2.0")),
+    h("div", { class: "row" }, h("div", { class: "grow" }, t("set.version")), h("span", { class: "sub", id: "app-version" }, "Frost Browser")),
     h("div", { class: "row" }, h("div", { class: "grow" }, t("set.engineName")), h("span", { class: "sub" }, "Microsoft Edge WebView2")),
     h("div", { class: "row" }, h("div", { class: "grow" }, h("div", {}, t("set.license")), h("div", { class: "sub", style: "white-space:normal" }, t("set.licenseHint"))), h("span", { class: "sub" }, "MPL-2.0")),
     h("div", { class: "row" }, h("div", { class: "grow" }, t("set.shortcuts")), h("span", { class: "sub", style: "white-space:normal;text-align:right" }, "Ctrl+T · Ctrl+W · Ctrl+Shift+T · Ctrl+Shift+N · Ctrl+L · Ctrl+D · Ctrl+H · Ctrl+J · Ctrl+Tab · Ctrl+1–9 · Ctrl+Alt+1–3 · F5 · F11 · Alt+Home")),
@@ -2053,6 +2084,41 @@ setInterval(() => {
 /* ---------------- Kenar cubugu genisligi ---------------- */
 const MIN_W = 200, MAX_W = 380;
 const widthSpring = new Spring(250, { response: 0.3 }, (w) => { document.documentElement.style.setProperty("--sidebar-w", w + "px"); });
+
+/* Kenar cubugunu kucult: sekmeler yaylı bir animasyonla uste tasinir */
+const STRIP_H = 34;
+const stripSpring = new Spring(0, { response: 0.32 }, (v) => {
+  document.documentElement.style.setProperty("--strip-h", v + "px");
+  $("#tabstrip").style.opacity = String(Math.min(1, v / STRIP_H));
+});
+function renderStrip() {
+  if (!document.body.classList.contains("tabs-top")) return;
+  const box = $("#strip-tabs"), cur = activeTab();
+  box.replaceChildren(...ws().tabs.map((tab) => {
+    const x = h("span", { class: "x", role: "button", "aria-label": t("closeTab"), html: icon("close"), onclick: (e) => { e.stopPropagation(); closeTab(tab.id); } });
+    const el = h("button", { class: "strip-tab" + (tab === cur ? " active" : ""), title: tabTitle(tab), onclick: () => selectTab(tab.id),
+      onauxclick: (e) => { if (e.button === 1) closeTab(tab.id); } }, tabIcon(tab), h("span", { class: "t" }, tabTitle(tab)), x);
+    el.addEventListener("contextmenu", (e) => { e.preventDefault(); tabMenu(e, tab); });
+    return el;
+  }));
+  box.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+function setTabsTop(on, { animate = true } = {}) {
+  document.body.classList.toggle("tabs-top", on);
+  const w = on ? 0 : Math.max(MIN_W, Math.min(MAX_W, Number(S("sidebarW")) || 250));
+  if (animate) { widthSpring.to(w); stripSpring.to(on ? STRIP_H : 0); }
+  else { widthSpring.set(w); stripSpring.set(on ? STRIP_H : 0); }
+  renderStrip();
+  if (!on) setTimeout(() => layoutSegments(false), 50);
+}
+$("#tabs-collapse").addEventListener("click", () => { setSetting("tabsTop", true).catch(() => {}); setTabsTop(true); });
+$("#strip-side").addEventListener("click", () => { setSetting("tabsTop", false).catch(() => {}); setTabsTop(false); });
+$("#strip-new").addEventListener("click", (e) => openPalette("new", e.currentTarget));
+$("#strip-private").addEventListener("click", (e) => openPalette("private", e.currentTarget));
+for (const name of ["buildTabs", "renderTabRow", "updateTab", "activate", "switchWorkspace"]) {
+  const orig = globalThis[name];
+  if (typeof orig === "function") globalThis[name] = function (...a) { const r = orig.apply(this, a); renderStrip(); return r; };
+}
 $("#resize-handle").addEventListener("pointerdown", (e) => {
   const handle = e.currentTarget;
   handle.setPointerCapture(e.pointerId);
@@ -2192,6 +2258,7 @@ async function init() {
   applyTheme();
   applyLightMode();
   widthSpring.set(Math.max(MIN_W, Math.min(MAX_W, Number(S("sidebarW")) || 250)));
+  if (S("tabsTop")) setTabsTop(true, { animate: false });
   applyI18n();
   await loadBookmarks();
   if (!S("firstRunDone")) {

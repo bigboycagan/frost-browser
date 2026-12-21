@@ -18,6 +18,10 @@ Every tab runs real WebView2, so sites look and work the way they do in Edge and
 - Real full screen for videos (YouTube and others)
 - Frost Performance: real memory use read from Windows, a Reduce usage button and four modes (Normal, Balanced, Low power, Fast browser)
 - Frost Peek (Shift+click a link), Frost Sessions, Frost Capture (Ctrl+Shift+E), Frost Clipboard (Ctrl+Shift+V, off by default, memory only)
+- Download manager with live progress, pause, resume and a warning for program files
+- Find in page (Ctrl+F), site info with HTTPS status, site permissions and cookies
+- Pop-up blocker and automatic rejection of cookie banners (never clicks Accept)
+- Passwords: import from your old browser's CSV export, encrypted with Windows DPAPI
 - Proxy support: route traffic through your own VPN or proxy service (HTTP or SOCKS5)
 - Import bookmarks and history from Chrome, Edge, Opera, Opera GX, Brave, Vivaldi and Firefox (passwords are never imported)
 - Themes: Black (default), Liquid Glass, Graphite, Sand, Forest, Rose, Light, and your own

@@ -86,6 +86,7 @@ const SHORTCUT_SCRIPT: &str = r#"
     else if (e.ctrlKey && e.shiftKey && k === "b") c = "bookmarks";
     else if (e.ctrlKey && e.shiftKey && k === "s") c = "split";
     else if (e.ctrlKey && e.shiftKey && k === "e") c = "capture";
+    else if (e.ctrlKey && !e.shiftKey && k === "f") c = "find";
     else if (e.ctrlKey && e.shiftKey && k === "v") c = "clipboard";
     else if (e.ctrlKey && !e.shiftKey && (k === "t")) c = "newtab";
     else if (e.ctrlKey && !e.shiftKey && (k === "w")) c = "close";
@@ -120,7 +121,7 @@ const SHORTCUT_SCRIPT: &str = r#"
 const COMMANDS: &[&str] = &[
     "reopen", "private", "bookmarks", "newtab", "close", "address", "bookmark", "history",
     "downloads", "prevtab", "nexttab", "fullscreen", "escape", "home",
-    "split", "capture", "clipboard", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "split", "capture", "clipboard", "find", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 fn valid_label(label: &str) -> Result<(), String> {
@@ -167,6 +168,8 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
 
     let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url)).additional_browser_args(BROWSER_ARGS);
     if crate::adblock::enabled() { builder = builder.initialization_script(YT_SCRIPT); }
+    if crate::adblock::POPUPS.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(crate::adblock::POPUP_SCRIPT); }
+    if crate::adblock::COOKIE_BANNERS.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(crate::adblock::COOKIE_SCRIPT); }
     if let Some(Some(p)) = PROXY.get() { builder = builder.proxy_url(p.clone()); }
     let builder = builder
         .incognito(private)
@@ -316,6 +319,8 @@ mod win {
             let mut token = 0i64;
             let _ = core.add_ContainsFullScreenElementChanged(&handler, &mut token);
 
+            crate::webext::attach(&core, app2.clone(), label2.clone());
+
             // WebView2'nin kendi sifre kaydetme/doldurma ozelligi (sitede giris yapinca sorar)
             if let Ok(settings) = core.Settings().and_then(|st| st.cast::<ICoreWebView2Settings4>()) {
                 let _ = settings.SetIsPasswordAutosaveEnabled(true);
@@ -340,6 +345,7 @@ mod win {
                 let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return Ok(()) };
                 let kind = v["frost"].as_str().unwrap_or("");
                 let value = match kind {
+                    "popup" => v["url"].as_str().and_then(|u| Url::parse(u).ok()).filter(crate::urls::is_tab_safe).map(|u| u.to_string()),
                     "peek" => v["url"].as_str().and_then(|u| Url::parse(u).ok()).filter(crate::urls::is_tab_safe).map(|u| u.to_string()),
                     "clip" if !super::is_private(&app_m, &label_m) => v["text"].as_str().filter(|t| t.len() <= 4000).map(str::to_owned),
                     _ => None,
@@ -517,6 +523,14 @@ pub fn suspend_hidden(app: &AppHandle, keep: &[String]) {
         #[cfg(windows)]
         win::suspend(&_wv);
     }
+}
+
+/// Sayfada bul (Ctrl+F): tarayicinin kendi bulma islevi, eslesmeyi secer ve kaydirir
+pub fn find(app: &AppHandle, label: &str, text: &str, back: bool) -> Result<(), String> {
+    let wv = tab(app, label)?;
+    let js = if text.is_empty() { "getSelection().removeAllRanges()".to_string() }
+        else { format!("window.find({}, false, {}, true, false, false, false)", serde_json::to_string(text).unwrap_or_default(), back) };
+    wv.eval(js).map_err(|e| e.to_string())
 }
 
 pub fn capture(app: &AppHandle, label: &str, path: std::path::PathBuf) -> Result<(), String> {

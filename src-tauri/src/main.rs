@@ -6,6 +6,8 @@ mod browser;
 mod db;
 mod import;
 mod passwords;
+#[cfg(windows)]
+mod webext;
 mod urls;
 
 use browser::Bounds;
@@ -98,6 +100,8 @@ fn settings_set(caller: Webview, state: State<'_, AppState>, key: String, value:
         return Err("Geçersiz ayar".into());
     }
     if key == "adblock" { adblock::set_enabled(value.as_bool().unwrap_or(true)); }
+    if key == "popupBlock" { adblock::POPUPS.store(value.as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed); }
+    if key == "cookieBanners" { adblock::COOKIE_BANNERS.store(value.as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed); }
     if key == "proxy" {
         if let Some(s) = value.as_str() {
             if !s.is_empty() && browser::parse_proxy(s).is_none() { return Err("Geçersiz proxy adresi".into()); }
@@ -243,19 +247,32 @@ fn download_open(caller: Webview, app: AppHandle, state: State<'_, AppState>, id
 // ---------------- Verileri temizleme ----------------
 
 #[tauri::command]
-async fn clear_data(caller: Webview, app: AppHandle, state: State<'_, AppState>, history: bool, cookies: bool, downloads: bool) -> R<()> {
+async fn clear_data(caller: Webview, app: AppHandle, state: State<'_, AppState>, history: bool, cookies: bool, downloads: bool, cache: Option<bool>) -> R<()> {
     only_ui(&caller)?;
+    // Cerez ve onbellek ayri ayri temizlenir (WebView2 ClearBrowsingData)
+    #[cfg(windows)]
     {
+        webext::clear(&app, cache.unwrap_or(false), cookies);
         let d = db(&state)?;
         if history { d.history_clear()?; }
         if downloads { d.downloads_clear()?; }
+        Ok(())
     }
-    if cookies {
-        // Tum sekmeler ayni WebView2 profilini paylasir: cerezler, onbellek, site verileri
-        caller.clear_all_browsing_data().map_err(|e| format!("Çerezler temizlenemedi: {e}"))?;
-        let _ = app;
+    #[cfg(not(windows))]
+    {
+        let _ = cache;
+        {
+            let d = db(&state)?;
+            if history { d.history_clear()?; }
+            if downloads { d.downloads_clear()?; }
+        }
+        if cookies {
+            // Tum sekmeler ayni WebView2 profilini paylasir: cerezler, onbellek, site verileri
+            caller.clear_all_browsing_data().map_err(|e| format!("Çerezler temizlenemedi: {e}"))?;
+            let _ = app;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 // ---------------- Diger tarayicilardan aktarma ----------------
@@ -359,6 +376,54 @@ fn passwords_clear(caller: Webview, state: State<'_, AppState>) -> R<()> {
     passwords::clear(d.conn())
 }
 
+// ---------------- Indirme yonetimi, izinler, cerezler, sayfada bul ----------------
+
+#[tauri::command]
+fn dl_control(caller: Webview, app: AppHandle, id: u64, action: String) -> R<()> {
+    only_ui(&caller)?;
+    #[cfg(windows)]
+    webext::download_control(&app, id, action);
+    #[cfg(not(windows))]
+    let _ = (app, id, action);
+    Ok(())
+}
+
+#[tauri::command]
+fn perm_answer(caller: Webview, app: AppHandle, state: State<'_, AppState>, id: u64, allow: bool, remember: bool, origin: String, kind: String) -> R<()> {
+    only_ui(&caller)?;
+    if remember && passwords::origin_of(&origin).as_deref() == Some(origin.as_str()) && kind.len() < 20 {
+        let d = db(&state)?;
+        let mut all = d.setting("perms").unwrap_or_else(|| serde_json::json!({}));
+        if !all.is_object() { all = serde_json::json!({}); }
+        all[&origin][&kind] = serde_json::json!(if allow { "allow" } else { "deny" });
+        d.set_setting("perms", &all)?;
+    }
+    #[cfg(windows)]
+    webext::perm_answer(&app, id, allow);
+    #[cfg(not(windows))]
+    let _ = (app, id);
+    Ok(())
+}
+
+#[tauri::command]
+fn site_cookies(caller: Webview, app: AppHandle, url: String, delete: bool) -> R<()> {
+    only_ui(&caller)?;
+    let u = url::Url::parse(&url).map_err(|_| "Geçersiz adres".to_string())?;
+    if !matches!(u.scheme(), "http" | "https") { return Err("Geçersiz adres".into()); }
+    #[cfg(windows)]
+    webext::site_cookies(&app, url, delete);
+    #[cfg(not(windows))]
+    let _ = (app, delete);
+    Ok(())
+}
+
+#[tauri::command]
+fn find_in_page(caller: Webview, app: AppHandle, label: String, text: String, back: bool) -> R<()> {
+    only_ui(&caller)?;
+    if text.len() > 500 { return Err("Çok uzun".into()); }
+    browser::find(&app, &label, &text, back)
+}
+
 #[tauri::command]
 fn open_default_apps(caller: Webview, app: AppHandle) -> R<()> {
     only_ui(&caller)?;
@@ -399,6 +464,8 @@ fn main() {
             } else { None };
             let _ = browser::PROXY.set(proxy.clone());
             if let Some(on) = database.setting("adblock").and_then(|v| v.as_bool()) { adblock::set_enabled(on); }
+            if let Some(on) = database.setting("popupBlock").and_then(|v| v.as_bool()) { adblock::POPUPS.store(on, std::sync::atomic::Ordering::Relaxed); }
+            if let Some(on) = database.setting("cookieBanners").and_then(|v| v.as_bool()) { adblock::COOKIE_BANNERS.store(on, std::sync::atomic::Ordering::Relaxed); }
             app.manage(AppState { db: Mutex::new(database), private: Mutex::new(HashSet::new()) });
             let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
                 .additional_browser_args(browser::BROWSER_ARGS);
@@ -414,7 +481,7 @@ fn main() {
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
             downloads_list, download_open, clear_data, import_detect, import_run,
-            startup_urls, open_default_apps, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, tab_capture, open_path
+            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, tab_capture, open_path
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

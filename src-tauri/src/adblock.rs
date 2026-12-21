@@ -4,6 +4,45 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
+pub static POPUPS: AtomicBool = AtomicBool::new(true);
+pub static COOKIE_BANNERS: AtomicBool = AtomicBool::new(true);
+
+/// Kullanici tiklamadan acilan pencereleri (pop-up) durdurur; engellenince arayuze haber verir.
+pub const POPUP_SCRIPT: &str = r#"
+(() => {
+  const open = window.open;
+  window.open = function (url, ...rest) {
+    if (navigator.userActivation && !navigator.userActivation.isActive) {
+      try { window.chrome.webview.postMessage(JSON.stringify({ frost: "popup", url: String(new URL(url, location.href)) })); } catch (_) {}
+      return null;
+    }
+    return open.call(this, url, ...rest);
+  };
+})();
+"#;
+
+/// Cerez bannerlari: once "Reddet" dugmesi aranir; bulunamazsa banner gizlenir. "Kabul et"e asla basilmaz.
+pub const COOKIE_SCRIPT: &str = r##"
+(() => {
+  if (window.top !== window) return;
+  const rejectSel = ["#onetrust-reject-all-handler", "#CybotCookiebotDialogBodyButtonDecline", "#didomi-notice-disagree-button",
+    ".fc-cta-do-not-consent", "button.sp_choice_type_REJECT_ALL", "[data-testid='uc-deny-all-button']", ".cmplz-deny", "#truste-consent-required",
+    ".qc-cmp2-summary-buttons button[mode='secondary']", "button[aria-label='Reject all']", "button[aria-label='Tümünü reddet']"];
+  const words = /^(reject all|reject|decline|deny|refuse|tümünü reddet|reddet|hepsini reddet|kabul etme|alle ablehnen|ablehnen|tout refuser|refuser|rechazar todo|rifiuta tutto)$/i;
+  const hideCss = "#onetrust-banner-sdk,#onetrust-consent-sdk,#CybotCookiebotDialog,.fc-consent-root,#didomi-host,.qc-cmp2-container,#usercentrics-root,.cmplz-cookiebanner,#cookie-law-info-bar,.cc-window,#cookiescript_injected,#truste-consent-track{display:none!important}html,body{overflow:auto!important}";
+  let done = false, tries = 0;
+  const tryReject = () => {
+    if (done) return true;
+    for (const s of rejectSel) { const b = document.querySelector(s); if (b && b.offsetParent !== null) { b.click(); return (done = true); } }
+    const scope = document.querySelectorAll("[id*='cookie' i] button, [class*='cookie' i] button, [id*='consent' i] button, [class*='consent' i] button, [role='dialog'] button");
+    for (const b of scope) { if (words.test((b.innerText || "").trim())) { b.click(); return (done = true); } }
+    return false;
+  };
+  const hide = () => { if (document.getElementById("frost-cmp")) return; const st = document.createElement("style"); st.id = "frost-cmp"; st.textContent = hideCss; (document.head || document.documentElement).appendChild(st); };
+  const loop = () => { if (tryReject()) return; if (++tries > 12) return hide(); setTimeout(loop, 800); };
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", loop, { once: true }); else loop();
+})();
+"##;
 
 pub fn set_enabled(on: bool) { ENABLED.store(on, Ordering::Relaxed); }
 pub fn enabled() -> bool { ENABLED.load(Ordering::Relaxed) }

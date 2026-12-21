@@ -10,7 +10,7 @@ use browser::Bounds;
 use db::Db;
 use std::collections::HashSet;
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State, Webview};
+use tauri::{AppHandle, Emitter, Manager, State, Webview};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -271,8 +271,40 @@ async fn import_run(caller: Webview, app: AppHandle, id: String, bookmarks: bool
     .map_err(|e| e.to_string())?
 }
 
+/// Komut satirindan gelen http/https adresleri (Frost varsayilan tarayiciyken link tiklaninca)
+fn urls_from_args(args: &[String]) -> Vec<String> {
+    args.iter().skip(1).filter_map(|a| {
+        let u = url::Url::parse(a.trim_matches('"')).ok()?;
+        matches!(u.scheme(), "http" | "https").then(|| u.to_string())
+    }).collect()
+}
+
+#[tauri::command]
+fn startup_urls(caller: Webview) -> R<Vec<String>> {
+    only_ui(&caller)?;
+    Ok(urls_from_args(&std::env::args().collect::<Vec<_>>()))
+}
+
+#[tauri::command]
+fn open_default_apps(caller: Webview, app: AppHandle) -> R<()> {
+    only_ui(&caller)?;
+    app.opener()
+        .open_url("ms-settings:defaultapps?registeredAppUser=Frost%20Browser", None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
+        // Ikinci kez acilinca (or. baska uygulamada link tiklandi) adresi acik pencereye gonder
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            for url in urls_from_args(&args) {
+                let _ = app.emit_to("main", "open-tab", serde_json::json!({ "url": url, "private": false }));
+            }
+            if let Some(w) = app.get_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -295,7 +327,8 @@ fn main() {
             settings_get, settings_set, pick_download_dir,
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
-            downloads_list, download_open, clear_data, import_detect, import_run
+            downloads_list, download_open, clear_data, import_detect, import_run,
+            startup_urls, open_default_apps
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

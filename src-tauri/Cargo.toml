@@ -1,6 +1,6 @@
 [package]
 name = "frost"
-version = "0.5.1"
+version = "0.5.2"
 description = "Frost Browser"
 authors = ["bigboycagan"]
 license = "MPL-2.0"

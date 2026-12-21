@@ -21,6 +21,13 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
+      # Etiket ile uygulama surumu ayni olmali, yoksa guncelleme her acilista tekrar teklif edilir
+      - name: Check tag matches version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Etiket ${{ github.ref_name }} ama uygulama surumu $v. Etiketi v$v yap." }
       - run: npm install
       - run: npx tauri build --bundles nsis
 
@@ -62,7 +69,9 @@ jobs:
 
       # Otomatik guncelleme: imza, SignPath'ten SONRA son Frost-Setup.exe uzerinden alinir
       - name: Updater signature and latest.json
+        id: updater
         if: startsWith(github.ref, 'refs/tags/')
+        continue-on-error: true
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -71,6 +80,8 @@ jobs:
           if ("${{ env.HAS_UPDATER_KEY }}" -ne "true") {
             throw "TAURI_SIGNING_PRIVATE_KEY secret'i eksik. Repo > Settings > Secrets and variables > Actions kismina TAURI_SIGNING_PRIVATE_KEY ve TAURI_SIGNING_PRIVATE_KEY_PASSWORD ekleyip bu isi yeniden calistir. Imzasiz guncelleme yayinlanmaz."
           }
+          # Yapistirirken eklenen satir sonu/bosluklar anahtari bozar (base64 icinde bosluk olmaz)
+          $env:TAURI_SIGNING_PRIVATE_KEY = $env:TAURI_SIGNING_PRIVATE_KEY -replace '\s', ''
           npx tauri signer sign dist/Frost-Setup.exe
           if (-not (Test-Path dist/Frost-Setup.exe.sig)) { throw "imza olusmadi" }
           $tag = "${{ github.ref_name }}"
@@ -93,6 +104,7 @@ jobs:
           name: frost-browser-windows
           path: dist/*
 
+      # Guncelleme imzasi basarisiz olsa bile kurulum dosyalari eklenir: indirme butonu hic bos kalmaz
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
@@ -107,3 +119,8 @@ jobs:
 
             Sürüm henüz imzalı değilse Windows SmartScreen uyarı verebilir: Ek bilgi > Yine de çalıştır.
             Ayrıntılar: [README](https://github.com/bigboycagan/frost-browser#readme)
+
+      - name: Fail if updater files are missing
+        if: startsWith(github.ref, 'refs/tags/') && steps.updater.outcome == 'failure'
+        shell: pwsh
+        run: throw "Kurulum dosyalari eklendi ama otomatik guncelleme dosyalari (latest.json) eklenemedi. Yukaridaki 'Updater signature' adimina bak."

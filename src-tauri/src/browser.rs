@@ -284,7 +284,7 @@ mod win {
     use super::{PageMsg, TabEvent};
     use tauri::Url;
     use tauri::{AppHandle, Emitter};
-    use webview2_com::{take_pwstr, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler, TrySuspendCompletedHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler};
+    use webview2_com::{take_pwstr, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler, FocusChangedEventHandler, TrySuspendCompletedHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceRequestedEventArgs,
         COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
@@ -308,6 +308,14 @@ mod win {
             }));
             let mut token = 0i64;
             let _ = core.add_ContainsFullScreenElementChanged(&handler, &mut token);
+
+            // Frost Split: hangi tarafa tiklandigini arayuz bilsin
+            let (app_f, label_f) = (app2.clone(), label2.clone());
+            let focus = FocusChangedEventHandler::create(Box::new(move |_, _| {
+                let _ = app_f.emit_to("main", "tab-event", TabEvent { label: label_f.clone(), kind: "focus", url: String::new(), title: String::new() });
+                Ok(())
+            }));
+            let _ = pw.controller().add_GotFocus(&focus, &mut token);
 
             // Sayfadaki Frost betiginden gelen mesajlar (Peek, Clipboard). Sayfa da yazabilir: sadece dogrulanmis iki tur kabul edilir.
             let (app_m, label_m) = (app2.clone(), label2.clone());

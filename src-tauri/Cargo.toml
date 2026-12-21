@@ -1,6 +1,6 @@
 [package]
 name = "frost"
-version = "0.3.3"
+version = "0.3.4"
 description = "Frost Browser"
 authors = ["bigboycagan"]
 license = "MPL-2.0"
@@ -25,7 +25,7 @@ url = "2"
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
   "Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory",
-  "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_Threading",
+  "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Security_Cryptography",
 ] }
 
 [profile.release]

@@ -35,6 +35,7 @@ type R<T> = Result<T, String>;
 fn e(err: rusqlite::Error) -> String { format!("Veritabanı hatası: {err}") }
 
 impl Db {
+    pub fn conn(&self) -> &Connection { &self.conn }
     pub fn open(path: &Path) -> R<Self> {
         let conn = Connection::open(path).map_err(e)?;
         Self::init(conn)
@@ -56,6 +57,7 @@ impl Db {
         ).map_err(e)?;
         // Uygulama kapanirken yarim kalan indirmeler basarisiz sayilir
         conn.execute("UPDATE downloads SET status='failed' WHERE status='progress'", []).map_err(e)?;
+        crate::passwords::init(&conn)?;
         Ok(Self { conn })
     }
 

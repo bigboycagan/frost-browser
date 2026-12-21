@@ -5,6 +5,7 @@ mod adblock;
 mod browser;
 mod db;
 mod import;
+mod passwords;
 mod urls;
 
 use browser::Bounds;
@@ -332,6 +333,32 @@ fn open_path(caller: Webview, app: AppHandle, path: String) -> R<()> {
     app.opener().open_path(&path, None::<&str>).map_err(|e| e.to_string())
 }
 
+// ---------------- Sifreler (CSV ile ice alma, DPAPI ile saklama) ----------------
+
+#[tauri::command]
+async fn passwords_import(caller: Webview, app: AppHandle) -> R<Option<usize>> {
+    only_ui(&caller)?;
+    let Some(path) = app.dialog().file().add_filter("CSV", &["csv"]).blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    let bytes = std::fs::read(&path).map_err(|_| "Dosya okunamadı".to_string())?;
+    let text = String::from_utf8_lossy(&bytes);
+    let state = app.state::<AppState>();
+    let d = state.db.lock().map_err(|_| "Veritabanı kilitlendi".to_string())?;
+    passwords::import_csv(d.conn(), &text).map(Some)
+}
+
+#[tauri::command]
+fn passwords_count(caller: Webview, state: State<'_, AppState>) -> R<usize> {
+    only_ui(&caller)?;
+    Ok(state.db.lock().map(|d| passwords::count(d.conn())).unwrap_or(0))
+}
+
+#[tauri::command]
+fn passwords_clear(caller: Webview, state: State<'_, AppState>) -> R<()> {
+    only_ui(&caller)?;
+    let d = state.db.lock().map_err(|_| "Veritabanı kilitlendi".to_string())?;
+    passwords::clear(d.conn())
+}
+
 #[tauri::command]
 fn open_default_apps(caller: Webview, app: AppHandle) -> R<()> {
     only_ui(&caller)?;
@@ -387,7 +414,7 @@ fn main() {
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
             downloads_list, download_open, clear_data, import_detect, import_run,
-            startup_urls, open_default_apps, perf_memory, perf_suspend, tab_capture, open_path
+            startup_urls, open_default_apps, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, tab_capture, open_path
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

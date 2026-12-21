@@ -196,9 +196,16 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
             }
             false
         })
-        .on_page_load(move |_wv, payload| {
+        .on_page_load(move |wv, payload| {
             let url = payload.url().to_string();
             let kind = match payload.event() { PageLoadEvent::Started => "loading", PageLoadEvent::Finished => "loaded" };
+            // Kayitli sifre varsa yalnizca ayni sitede (origin) giris formunu doldur
+            if kind == "loaded" {
+                if let Some(origin) = crate::passwords::origin_of(&url) {
+                    let found = a2.state::<AppState>().db.lock().ok().and_then(|d| crate::passwords::lookup(d.conn(), &origin));
+                    if let Some((user, pass)) = found { let _ = wv.eval(crate::passwords::fill_script(&user, &pass)); }
+                }
+            }
             let _ = a2.emit_to("main", "tab-event", TabEvent { label: l2.clone(), kind, url: url.clone(), title: String::new() });
             if kind == "loaded" && !is_private(&a2, &l2) && (url.starts_with("http://") || url.starts_with("https://")) {
                 if let Ok(d) = a2.state::<AppState>().db.lock() { let _ = d.history_add(&url, ""); }
@@ -286,7 +293,7 @@ mod win {
     use tauri::{AppHandle, Emitter};
     use webview2_com::{take_pwstr, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler, FocusChangedEventHandler, TrySuspendCompletedHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceRequestedEventArgs,
+        ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2Settings4, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceRequestedEventArgs,
         COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -308,6 +315,12 @@ mod win {
             }));
             let mut token = 0i64;
             let _ = core.add_ContainsFullScreenElementChanged(&handler, &mut token);
+
+            // WebView2'nin kendi sifre kaydetme/doldurma ozelligi (sitede giris yapinca sorar)
+            if let Ok(settings) = core.Settings().and_then(|st| st.cast::<ICoreWebView2Settings4>()) {
+                let _ = settings.SetIsPasswordAutosaveEnabled(true);
+                let _ = settings.SetIsGeneralAutofillEnabled(true);
+            }
 
             // Frost Split: hangi tarafa tiklandigini arayuz bilsin
             let (app_f, label_f) = (app2.clone(), label2.clone());

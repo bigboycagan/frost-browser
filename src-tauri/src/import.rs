@@ -1,6 +1,6 @@
 //! Diger tarayicilardan yer imi ve gecmis aktarma.
 //! Chromium tabanlilar (Chrome, Edge, Opera, Opera GX, Brave, Vivaldi) ve Firefox desteklenir.
-//! Sifreler bilerek aktarilmaz.
+//! Sifreler diger tarayicinin kasasindan okunmaz: kullanicinin disa aktardigi CSV ile alinir (passwords.rs).
 
 use crate::db::Db;
 use rusqlite::{Connection, OpenFlags};
@@ -25,7 +25,7 @@ fn candidates() -> Vec<Candidate> {
     {
         let local = env_path("LOCALAPPDATA").unwrap_or_default();
         let roaming = env_path("APPDATA").unwrap_or_default();
-        let chromium = |p: &Path| vec![p.join("Default"), p.to_path_buf()];
+        let chromium = |p: &Path| chromium_profiles(p);
         list.push(Candidate { id: "chrome", name: "Google Chrome", kind: Kind::Chromium, dirs: chromium(&local.join(r"Google\Chrome\User Data")) });
         list.push(Candidate { id: "edge", name: "Microsoft Edge", kind: Kind::Chromium, dirs: chromium(&local.join(r"Microsoft\Edge\User Data")) });
         list.push(Candidate { id: "opera", name: "Opera", kind: Kind::Chromium, dirs: chromium(&roaming.join(r"Opera Software\Opera Stable")) });
@@ -38,7 +38,7 @@ fn candidates() -> Vec<Candidate> {
     {
         let home = env_path("HOME").unwrap_or_default();
         let cfg = home.join(".config");
-        let chromium = |p: &Path| vec![p.join("Default"), p.to_path_buf()];
+        let chromium = |p: &Path| chromium_profiles(p);
         list.push(Candidate { id: "chrome", name: "Google Chrome", kind: Kind::Chromium, dirs: chromium(&cfg.join("google-chrome")) });
         list.push(Candidate { id: "chromium", name: "Chromium", kind: Kind::Chromium, dirs: chromium(&cfg.join("chromium")) });
         list.push(Candidate { id: "edge", name: "Microsoft Edge", kind: Kind::Chromium, dirs: chromium(&cfg.join("microsoft-edge")) });
@@ -47,6 +47,24 @@ fn candidates() -> Vec<Candidate> {
         list.push(Candidate { id: "firefox", name: "Firefox", kind: Kind::Firefox, dirs: firefox_profiles(&home.join(".mozilla/firefox")) });
     }
     list
+}
+
+/// Chromium tabanli tarayicinin tum profilleri (Default, Profile 1, ...; Opera'da klasorun kendisi).
+/// En son kullanilan basta.
+fn chromium_profiles(root: &Path) -> Vec<PathBuf> {
+    let has_data = |d: &Path| ["Bookmarks", "AccountBookmarks", "History"].iter().any(|f| d.join(f).exists());
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = std::iter::once(root.to_path_buf())
+        .chain(std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()))
+        .filter(|d| has_data(d))
+        .map(|d| {
+            let t = ["History", "Bookmarks", "AccountBookmarks"].iter()
+                .filter_map(|f| std::fs::metadata(d.join(f)).and_then(|m| m.modified()).ok()).max()
+                .unwrap_or(std::time::UNIX_EPOCH);
+            (t, d)
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().map(|(_, p)| p).collect()
 }
 
 /// En son kullanilan Firefox profili basta olacak sekilde profilleri dondurur.
@@ -65,7 +83,7 @@ fn firefox_profiles(root: &Path) -> Vec<PathBuf> {
 
 fn profile_dir(c: &Candidate) -> Option<PathBuf> {
     c.dirs.iter().find(|d| match c.kind {
-        Kind::Chromium => d.join("Bookmarks").exists() || d.join("History").exists(),
+        Kind::Chromium => ["Bookmarks", "AccountBookmarks", "History"].iter().any(|f| d.join(f).exists()),
         Kind::Firefox => d.join("places.sqlite").exists(),
     }).cloned()
 }
@@ -110,10 +128,14 @@ fn chromium_bookmarks(dir: &Path, out: &mut Vec<(String, String)>) {
             }
         }
     }
-    let Ok(text) = std::fs::read_to_string(dir.join("Bookmarks")) else { return };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else { return };
-    if let Some(roots) = json.get("roots").and_then(|r| r.as_object()) {
-        for root in roots.values() { walk(root, out); }
+    // "Bookmarks" yerel, "AccountBookmarks" Google hesabiyla esitlenen yer imleri (yeni Chrome surumleri)
+    for file in ["Bookmarks", "AccountBookmarks"] {
+        let Ok(bytes) = std::fs::read(dir.join(file)) else { continue };
+        let text = String::from_utf8_lossy(&bytes);
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) else { continue };
+        if let Some(roots) = json.get("roots").and_then(|r| r.as_object()) {
+            for root in roots.values() { walk(root, out); }
+        }
     }
 }
 
@@ -129,7 +151,8 @@ pub fn run(db: &Db, id: &str, bookmarks: bool, history: bool, tmp: &Path) -> Res
 
     match c.kind {
         Kind::Chromium => {
-            if bookmarks { chromium_bookmarks(&dir, &mut marks); }
+            // Yer imleri tum profillerden toplanir, gecmis en son kullanilan profilden alinir
+            if bookmarks { for d in &c.dirs { chromium_bookmarks(d, &mut marks); } }
             if history && dir.join("History").exists() {
                 let (conn, copy) = open_copy(&dir.join("History"), tmp, "History")?;
                 // Chromium zamani: 1601'den beri mikrosaniye
@@ -168,6 +191,8 @@ pub fn run(db: &Db, id: &str, bookmarks: bool, history: bool, tmp: &Path) -> Res
         }
     }
 
+    let mut seen = std::collections::HashSet::new();
+    marks.retain(|(_, u)| seen.insert(u.clone()));
     for (title, url) in &marks {
         if db.bookmark_add(title, url).is_ok() { result.bookmarks += 1; }
     }

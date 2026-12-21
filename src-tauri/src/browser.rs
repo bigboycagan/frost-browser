@@ -147,6 +147,14 @@ const SHORTCUT_SCRIPT: &str = r#"
     if (!bubble || !bubble.isConnected) { bubble = document.createElement("div"); bubble.className = "b"; ensure().appendChild(bubble); }
     bubble.textContent = decodeURI(a.href).slice(0, 300); bubble.style.display = "block";
   }, true);
+  // Tanilama: link tiklamasi sayfaya ulasti mi, site engelledi mi (sadece kayit, hicbir seyi degistirmez)
+  const dbg = (ev, e) => {
+    const a = e.target && e.target.closest && e.target.closest("a[href]");
+    if (!a) return;
+    setTimeout(() => post({ frost: "dbg", ev, href: a.href, prevented: e.defaultPrevented, target: a.target || "" }), 0);
+  };
+  addEventListener("pointerdown", (e) => { if (e.button === 0) dbg("basildi", e); }, true);
+  addEventListener("click", (e) => dbg("tiklandi", e));
   // Sifre kaydetme: giris formu gonderilince Frost sorar (Edge balonu yerine)
   const offer = (form) => {
     const pw = [...form.querySelectorAll('input[type="password"]')].find((x) => x.value);
@@ -246,6 +254,7 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
         // Dosya surukle-birak sayfanin kendisine gitsin (yukleme alanlari calissin)
         .disable_drag_drop_handler()
         .on_navigation(move |target| {
+            crate::diag::log(&format!("{l1} gezinme-izni {}", crate::diag::short(target.as_str())));
             if target.host_str() == Some("frost.invalid") {
                 let cmd = target.path().trim_start_matches("/cmd/");
                 if COMMANDS.contains(&cmd) {
@@ -290,6 +299,7 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
             let _ = a3.emit_to("main", "tab-event", TabEvent { label: l3.clone(), kind: "title", url, title });
         })
         .on_new_window(move |target, _features| {
+            crate::diag::log(&format!("{l4} yeni-pencere {}", crate::diag::short(target.as_str())));
             // Yeni pencere istekleri (target=_blank, window.open) yeni sekmede acilir
             if urls::is_tab_safe(&target) {
                 let private = is_private(&a4, &l4);
@@ -366,7 +376,7 @@ pub mod win {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceRequestedEventArgs,
         COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     };
     use windows::core::{w, Interface, PWSTR};
@@ -416,6 +426,11 @@ pub mod win {
                         }
                         None
                     }
+                    "dbg" => {
+                        crate::diag::log(&format!("{label_m} sayfa {} {} engellendi={} hedef={}", v["ev"].as_str().unwrap_or("?"),
+                            crate::diag::short(v["href"].as_str().unwrap_or("")), v["prevented"].as_bool().unwrap_or(false), v["target"].as_str().unwrap_or("")));
+                        None
+                    }
                     "ctx" => {
                         if let (Some(id), Some(cmd)) = (v["id"].as_u64(), v["cmd"].as_i64()) { crate::webext::menu_select(id, cmd as i32); }
                         None
@@ -434,7 +449,13 @@ pub mod win {
 
             // Reklam engelleyici: listedeki alan adlarina giden istekleri 403 ile kes
             let Ok(env) = core.cast::<ICoreWebView2_2>().and_then(|c| c.Environment()) else { return };
-            let _ = core.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+            // Sayfanin kendisi (gezinme) bu kancaya hic girmez: sadece resim, betik, xhr gibi alt istekler
+            for ctx in [COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER] {
+                let _ = core.AddWebResourceRequestedFilter(w!("*"), ctx);
+            }
             let blocker = WebResourceRequestedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2WebResourceRequestedEventArgs>| {
                 let Some(args) = args else { return Ok(()) };
                 let mut uri = PWSTR::null();

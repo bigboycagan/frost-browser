@@ -4,6 +4,7 @@
 mod adblock;
 mod browser;
 mod db;
+mod diag;
 mod import;
 mod passwords;
 #[cfg(windows)]
@@ -447,6 +448,14 @@ fn tab_capture(caller: Webview, app: AppHandle, label: String) -> R<()> {
 }
 
 #[tauri::command]
+fn diag_open(caller: Webview, app: AppHandle) -> R<()> {
+    only_ui(&caller)?;
+    let p = diag::path().ok_or("Kayıt yok")?;
+    if !p.exists() { diag::log("kayit acildi"); }
+    app.opener().reveal_item_in_dir(&p).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn open_path(caller: Webview, app: AppHandle, path: String) -> R<()> {
     only_ui(&caller)?;
     let p = std::path::PathBuf::from(&path);
@@ -604,6 +613,7 @@ fn main() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
+            diag::init(dir.clone());
             let database = match Db::open(&dir.join("frost.db")) {
                 Ok(d) => d,
                 Err(err) => {
@@ -637,7 +647,7 @@ fn main() {
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
             downloads_list, download_open, clear_data, import_detect, import_run,
-            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, tab_state, tab_scroll, tab_memory, tab_capture, open_path
+            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, diag_open, tab_state, tab_scroll, tab_memory, tab_capture, open_path
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

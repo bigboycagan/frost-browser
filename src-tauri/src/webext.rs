@@ -156,6 +156,7 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
         let Some(args) = args else { return Ok(()) };
         let mut ok = windows::core::BOOL::default();
         args.IsSuccess(&mut ok)?;
+        { let mut st = COREWEBVIEW2_WEB_ERROR_STATUS::default(); let _ = args.WebErrorStatus(&mut st); crate::diag::log(&format!("{l} gezinme-bitti basarili={} durum={}", ok.as_bool(), st.0)); }
         if ok.as_bool() { return Ok(()) }
         let mut st = COREWEBVIEW2_WEB_ERROR_STATUS::default();
         args.WebErrorStatus(&mut st)?;
@@ -174,6 +175,17 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
         Ok(())
     }));
     let _ = core.add_NavigationCompleted(&nav, &mut token);
+    // Tanilama: WebView2'nin gercekte baslattigi ve bitirdigi gezinmeler
+    let lstart = label.clone();
+    let start = webview2_com::NavigationStartingEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2NavigationStartingEventArgs>| {
+        if let Some(args) = args {
+            let mut p = PWSTR::null(); let _ = args.Uri(&mut p);
+            let mut user = windows::core::BOOL::default(); let _ = args.IsUserInitiated(&mut user);
+            crate::diag::log(&format!("{lstart} gezinme-basladi kullanici={} {}", user.as_bool(), crate::diag::short(&take_pwstr(p))));
+        }
+        Ok(())
+    }));
+    let _ = core.add_NavigationStarting(&start, &mut token);
     let (a, l) = (app.clone(), label.clone());
     let crash = ProcessFailedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2ProcessFailedEventArgs>| {
         let Some(args) = args else { return Ok(()) };

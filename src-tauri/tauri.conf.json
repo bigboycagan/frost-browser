@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Frost Browser",
   "mainBinaryName": "FrostBrowser",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "identifier": "com.frost.browser",
   "build": {
     "frontendDist": "../src"
@@ -75,7 +75,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJDRkEyMThEQkZCRTM3RDkKUldUWk43Ni9qU0g2TEJDa1R6RVZDREFtS2J6eGZnbjZmVTlwQzBEOWVCUlh4VmgvenJraGJ2NngK",
       "endpoints": [
         "https://github.com/bigboycagan/frost-browser/releases/latest/download/latest.json"
       ],

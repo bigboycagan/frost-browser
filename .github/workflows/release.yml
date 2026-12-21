@@ -62,12 +62,15 @@ jobs:
 
       # Otomatik guncelleme: imza, SignPath'ten SONRA son Frost-Setup.exe uzerinden alinir
       - name: Updater signature and latest.json
-        if: env.HAS_UPDATER_KEY == 'true' && startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          if ("${{ env.HAS_UPDATER_KEY }}" -ne "true") {
+            throw "TAURI_SIGNING_PRIVATE_KEY secret'i eksik. Repo > Settings > Secrets and variables > Actions kismina TAURI_SIGNING_PRIVATE_KEY ve TAURI_SIGNING_PRIVATE_KEY_PASSWORD ekleyip bu isi yeniden calistir. Imzasiz guncelleme yayinlanmaz."
+          }
           npx tauri signer sign dist/Frost-Setup.exe
           if (-not (Test-Path dist/Frost-Setup.exe.sig)) { throw "imza olusmadi" }
           $tag = "${{ github.ref_name }}"

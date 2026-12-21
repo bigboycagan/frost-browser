@@ -504,10 +504,10 @@ mod win {
 
     /// Frost ve onun WebView2 islemlerinin (alt islemler dahil) toplam ozel bellegi, bayt.
     pub fn memory() -> (u64, usize) {
-        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::Foundation::{CloseHandle, FILETIME};
         use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
-        use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
-        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
+        use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2};
+        use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
         unsafe {
             let me = std::process::id();
             let mut pairs = Vec::new();
@@ -521,21 +521,37 @@ mod win {
                 }
                 let _ = CloseHandle(snap);
             }
-            let mut tree = vec![me];
+            // Gorev Yoneticisi'nin "Bellek" sutunu = ozel calisma kumesi (private working set).
+            // Agac: Frost ve ondan dogan WebView2 surecleri. Eski bir ebeveyn PID'i baska bir uygulamaya
+            // gecmis olabilir, bu yuzden cocuk ebeveynden once baslamissa sayilmaz.
+            let start = |pid: u32| -> Option<u64> {
+                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+                let (mut c, mut x, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+                let ok = GetProcessTimes(h, &mut c, &mut x, &mut k, &mut u).is_ok();
+                let _ = CloseHandle(h);
+                ok.then(|| ((c.dwHighDateTime as u64) << 32) | c.dwLowDateTime as u64)
+            };
+            let mut tree = vec![(me, start(me).unwrap_or(0))];
             let mut i = 0;
             while i < tree.len() {
-                let parent = tree[i];
+                let (parent, pstart) = tree[i];
                 for &(pid, ppid) in &pairs {
-                    if ppid == parent && pid != 0 && !tree.contains(&pid) { tree.push(pid); }
+                    if ppid == parent && pid != 0 && !tree.iter().any(|t| t.0 == pid) {
+                        if let Some(cs) = start(pid) { if cs >= pstart { tree.push((pid, cs)); } }
+                    }
                 }
                 i += 1;
             }
             let mut total = 0u64;
-            for pid in &tree {
-                if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, *pid) {
-                    let mut c = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+            for &(pid, _) in &tree {
+                if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                    let mut c = PROCESS_MEMORY_COUNTERS_EX2 { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
                     if K32GetProcessMemoryInfo(h, &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb).as_bool() {
-                        total += c.PrivateUsage as u64;
+                        total += c.PrivateWorkingSetSize as u64;
+                    } else {
+                        // Windows 10 1809 oncesi: EX2 yok, commit edilen ozel bellege dus
+                        let mut c = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+                        if K32GetProcessMemoryInfo(h, &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb).as_bool() { total += c.PrivateUsage as u64; }
                     }
                     let _ = CloseHandle(h);
                 }

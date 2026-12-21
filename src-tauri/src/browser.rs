@@ -103,6 +103,49 @@ const SHORTCUT_SCRIPT: &str = r#"
     if (c) { e.preventDefault(); e.stopPropagation(); send(c); }
   }, true);
   const post = (m) => { try { window.chrome.webview.postMessage(JSON.stringify(m)); } catch (_) {} };
+  // Frost gorunumunde sag tik menusu ve link adres balonu (Edge'inkiler yerine). Sayfanin stilinden etkilenmesin diye gizli kok (shadow) icinde.
+  let mx = 0, my = 0;
+  addEventListener("contextmenu", (e) => { mx = e.clientX; my = e.clientY; }, true);
+  const css = ":host{all:initial}.m{position:fixed;z-index:2147483647;min-width:200px;max-width:320px;padding:5px;border-radius:10px;background:rgba(28,28,30,.97);border:1px solid rgba(255,255,255,.08);box-shadow:0 12px 40px rgba(0,0,0,.45);font:13px/1.2 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;color:rgba(255,255,255,.92)}.i{display:flex;justify-content:space-between;gap:16px;width:100%;padding:7px 10px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;text-align:left;cursor:default}.i:hover:not([disabled]){background:rgba(255,255,255,.1)}.i[disabled]{opacity:.38}.k{opacity:.45;font-size:12px}.s{height:1px;margin:4px 6px;background:rgba(255,255,255,.1)}.b{position:fixed;left:6px;bottom:6px;z-index:2147483647;max-width:60vw;padding:4px 9px;border-radius:7px;background:rgba(28,28,30,.94);color:rgba(255,255,255,.85);font:12px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}";
+  let root = null;
+  const ensure = () => {
+    if (root && root.host.isConnected) return root;
+    const host = document.createElement("frost-ui");
+    root = host.attachShadow({ mode: "closed" });
+    const sheet = new CSSStyleSheet(); sheet.replaceSync(css); root.adoptedStyleSheets = [sheet];
+    (document.body || document.documentElement).appendChild(host);
+    return root;
+  };
+  let menuEl = null, menuId = 0;
+  const closeMenu = (cmd) => { if (!menuEl) return; menuEl.remove(); menuEl = null; post({ frost: "ctx", id: menuId, cmd }); };
+  Object.defineProperty(window, "__frostMenu", { configurable: false, value: (items, id) => {
+    if (menuEl) closeMenu(-1);
+    const r = ensure(); menuId = id;
+    const m = document.createElement("div"); m.className = "m";
+    for (const it of items) {
+      if (it.sep) { const s = document.createElement("div"); s.className = "s"; m.appendChild(s); continue; }
+      const b = document.createElement("button"); b.className = "i"; b.disabled = !it.on;
+      const l = document.createElement("span"); l.textContent = it.label; b.appendChild(l);
+      if (it.kbd) { const k = document.createElement("span"); k.className = "k"; k.textContent = it.kbd; b.appendChild(k); }
+      b.addEventListener("click", (e) => { e.stopPropagation(); closeMenu(it.cmd); });
+      m.appendChild(b);
+    }
+    r.appendChild(m); menuEl = m;
+    const w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = Math.max(4, Math.min(mx, innerWidth - w - 4)) + "px";
+    m.style.top = Math.max(4, Math.min(my, innerHeight - h - 4)) + "px";
+  } });
+  addEventListener("mousedown", (e) => { if (menuEl && !e.composedPath().includes(menuEl)) closeMenu(-1); }, true);
+  addEventListener("keydown", (e) => { if (menuEl && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(-1); } }, true);
+  addEventListener("blur", () => closeMenu(-1));
+  addEventListener("scroll", () => closeMenu(-1), true);
+  let bubble = null;
+  addEventListener("mouseover", (e) => {
+    const a = e.target.closest && e.target.closest("a[href]");
+    if (!a || !/^(https?|mailto):/.test(a.href)) { if (bubble) bubble.style.display = "none"; return; }
+    if (!bubble || !bubble.isConnected) { bubble = document.createElement("div"); bubble.className = "b"; ensure().appendChild(bubble); }
+    bubble.textContent = decodeURI(a.href).slice(0, 300); bubble.style.display = "block";
+  }, true);
   // Sifre kaydetme: giris formu gonderilince Frost sorar (Edge balonu yerine)
   const offer = (form) => {
     const pw = [...form.querySelectorAll('input[type="password"]')].find((x) => x.value);
@@ -370,6 +413,10 @@ mod win {
                         if let (Some(origin), Some(user), Some(pass)) = (origin, v["user"].as_str(), v["pass"].as_str()) {
                             crate::webext::offer_password(&app_m, &label_m, origin, user.to_string(), pass.to_string());
                         }
+                        None
+                    }
+                    "ctx" => {
+                        if let (Some(id), Some(cmd)) = (v["id"].as_u64(), v["cmd"].as_i64()) { crate::webext::menu_select(id, cmd as i32); }
                         None
                     }
                     "popup" => v["url"].as_str().and_then(|u| Url::parse(u).ok()).filter(crate::urls::is_tab_safe).map(|u| u.to_string()),

@@ -25,6 +25,7 @@ Every tab runs real WebView2, so sites look and work the way they do in Edge and
 - Proxy support: route traffic through your own VPN or proxy service (HTTP or SOCKS5)
 - Import bookmarks and history from Chrome, Edge, Opera, Opera GX, Brave, Vivaldi and Firefox (passwords are never imported)
 - Themes: Black (default), Liquid Glass, Graphite, Sand, Forest, Rose, Light, and your own
+- Frost-styled right-click menu and link preview instead of the built-in ones
 - Turkish and English interface
 - No telemetry: nothing leaves your computer
 

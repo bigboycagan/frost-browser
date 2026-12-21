@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{take_pwstr, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler,
-    GetCookiesCompletedHandler, NavigationCompletedEventHandler, ScriptDialogOpeningEventHandler, BasicAuthenticationRequestedEventHandler,  PermissionRequestedEventHandler, ProcessFailedEventHandler, StateChangedEventHandler};
+    GetCookiesCompletedHandler, NavigationCompletedEventHandler, ContextMenuRequestedEventHandler, ScriptDialogOpeningEventHandler, BasicAuthenticationRequestedEventHandler,  PermissionRequestedEventHandler, ProcessFailedEventHandler, StateChangedEventHandler};
 use windows::core::{Interface, HSTRING, PWSTR};
 
 thread_local! {
@@ -19,6 +19,7 @@ thread_local! {
     static DIALOGS: RefCell<HashMap<u64, (ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
     static AUTHS: RefCell<HashMap<u64, (ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
     // Kaydedilmeyi bekleyen sifre arayuze hic gonderilmez, burada bekler
+    static MENUS: RefCell<HashMap<u64, (ICoreWebView2ContextMenuRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
     static PW_OFFERS: RefCell<HashMap<u64, (String, String, String)>> = RefCell::new(HashMap::new());
 }
 fn next_id() -> u64 { NEXT.with(|n| { let v = n.get(); n.set(v + 1); v }) }
@@ -62,6 +63,39 @@ struct DialogAsk { id: u64, label: String, kind: &'static str, host: String, mes
 pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
     let mut token = 0i64;
     apply_scheme(core);
+    // Linkin uzerine gelince cikan Edge adres balonu kapali; Frost'unki sayfa betiginde
+    if let Ok(st) = core.Settings() { let _ = st.SetIsStatusBarEnabled(false); }
+    // Sag tik menusu: WebView2'nin kendi ogeleri (yapistir, yazim denetimi dahil) Frost gorunumunde cizilir
+    if let Ok(c11) = core.cast::<ICoreWebView2_11>() {
+        let menu = ContextMenuRequestedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, args: Option<ICoreWebView2ContextMenuRequestedEventArgs>| {
+            let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+            let list = args.MenuItems()?;
+            let mut n = 0u32; list.Count(&mut n)?;
+            let mut items = Vec::new();
+            for i in 0..n {
+                let Ok(it) = list.GetValueAtIndex(i) else { continue };
+                let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND::default(); let _ = it.Kind(&mut kind);
+                if kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR { items.push(serde_json::json!({ "sep": true })); continue; }
+                if kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU { continue; }
+                let mut p = PWSTR::null(); let _ = it.Label(&mut p);
+                let label = take_pwstr(p).replace("&&", "\u{1}").replace('&', "").replace('\u{1}', "&");
+                let mut cmd = 0i32; let _ = it.CommandId(&mut cmd);
+                let mut en = windows::core::BOOL::default(); let _ = it.IsEnabled(&mut en);
+                let mut p = PWSTR::null(); let _ = it.ShortcutKeyDescription(&mut p);
+                items.push(serde_json::json!({ "label": label, "cmd": cmd, "on": en.as_bool(), "kbd": take_pwstr(p) }));
+            }
+            while items.last().is_some_and(|x| x.get("sep").is_some()) { items.pop(); }
+            if items.is_empty() { return Ok(()) }
+            args.SetHandled(true)?;
+            let deferral = args.GetDeferral()?;
+            let id = next_id();
+            MENUS.with(|m| { let mut m = m.borrow_mut(); m.clear(); m.insert(id, (args.clone(), deferral)); });
+            let js = format!("window.__frostMenu && window.__frostMenu({}, {id})", serde_json::Value::Array(items));
+            let _ = sender.ExecuteScript(&HSTRING::from(js), None);
+            Ok(())
+        }));
+        let _ = c11.add_ContextMenuRequested(&menu, &mut token);
+    }
     // --- Edge'in kendi pencereleri yerine Frost'unkiler: alert/confirm/prompt ve sifre isteyen siteler
     if let Ok(st) = core.Settings() {
         let _ = st.SetAreDefaultScriptDialogsEnabled(false);
@@ -361,4 +395,16 @@ pub unsafe fn apply_scheme(core: &ICoreWebView2) {
 pub fn set_scheme(app: &AppHandle, scheme: &str) {
     SCHEME.store(match scheme { "light" => 1, "dark" => 2, _ => 0 }, std::sync::atomic::Ordering::Relaxed);
     with_core(app, |core| unsafe { apply_scheme(&core) });
+}
+
+/// Sayfadaki Frost menusunden secim geldi (cmd < 0: kapatildi)
+pub fn menu_select(id: u64, cmd: i32) {
+    MENUS.with(|m| {
+        if let Some((args, deferral)) = m.borrow_mut().remove(&id) {
+            unsafe {
+                if cmd >= 0 { let _ = args.SetSelectedCommandId(cmd); }
+                let _ = deferral.Complete();
+            }
+        }
+    });
 }

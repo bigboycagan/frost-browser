@@ -12,7 +12,11 @@ Every tab runs real WebView2, so sites look and work the way they do in Edge and
 - Vertical tabs, three workspaces, drag to reorder, Ctrl+K command panel
 - Bookmarks, history, recently closed tabs and downloads, stored locally in SQLite
 - Private tabs (not saved to history, cookies dropped when the tab closes)
-- Idle tabs go to sleep and free their memory
+- Idle tabs go to sleep and free their memory, hidden tabs run in WebView2's low-memory mode
+- Built-in ad and tracker blocker (can be turned off in settings)
+- Frost Split: two tabs side by side with a draggable divider (Ctrl+Shift+S or the tab's right-click menu)
+- Real full screen for videos (YouTube and others)
+- Proxy support: route traffic through your own VPN or proxy service (HTTP or SOCKS5)
 - Import bookmarks and history from Chrome, Edge, Opera, Opera GX, Brave, Vivaldi and Firefox (passwords are never imported)
 - Themes: Black (default), Liquid Glass, Graphite, Sand, Forest, Rose, Light, and your own
 - Turkish and English interface

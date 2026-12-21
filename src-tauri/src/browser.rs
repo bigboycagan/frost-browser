@@ -8,6 +8,17 @@ use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBui
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, WebviewUrl};
 use tauri_plugin_opener::OpenerExt;
 
+/// Acilista belirlenen proxy (yoksa None). Degisiklik yeniden baslatinca gecerli olur.
+pub static PROXY: std::sync::OnceLock<Option<Url>> = std::sync::OnceLock::new();
+
+/// "socks5://host:port" ya da "http://host:port" kabul edilir; sema yoksa http varsayilir.
+pub fn parse_proxy(s: &str) -> Option<Url> {
+    let s = s.trim();
+    let s = if s.contains("://") { s.to_string() } else { format!("http://{s}") };
+    let u = Url::parse(&s).ok()?;
+    (matches!(u.scheme(), "http" | "socks5") && u.host_str().is_some() && u.port().is_some()).then_some(u)
+}
+
 #[derive(Deserialize, Clone, Copy)]
 pub struct Bounds { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
 
@@ -45,6 +56,7 @@ const SHORTCUT_SCRIPT: &str = r#"
     if (e.ctrlKey && e.shiftKey && k === "t") c = "reopen";
     else if (e.ctrlKey && e.shiftKey && k === "n") c = "private";
     else if (e.ctrlKey && e.shiftKey && k === "b") c = "bookmarks";
+    else if (e.ctrlKey && e.shiftKey && k === "s") c = "split";
     else if (e.ctrlKey && !e.shiftKey && (k === "t")) c = "newtab";
     else if (e.ctrlKey && !e.shiftKey && (k === "w")) c = "close";
     else if (e.ctrlKey && !e.shiftKey && (k === "l" || k === "k")) c = "address";
@@ -64,7 +76,7 @@ const SHORTCUT_SCRIPT: &str = r#"
 const COMMANDS: &[&str] = &[
     "reopen", "private", "bookmarks", "newtab", "close", "address", "bookmark", "history",
     "downloads", "prevtab", "nexttab", "fullscreen", "escape", "home",
-    "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "split", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 fn valid_label(label: &str) -> Result<(), String> {
@@ -109,7 +121,9 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
     let (a3, l3) = (app.clone(), l.clone());
     let (a4, l4) = (app.clone(), l.clone());
 
-    let builder = WebviewBuilder::new(label, WebviewUrl::External(url))
+    let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url));
+    if let Some(Some(p)) = PROXY.get() { builder = builder.proxy_url(p.clone()); }
+    let builder = builder
         .incognito(private)
         .initialization_script(SHORTCUT_SCRIPT)
         .devtools(cfg!(debug_assertions))
@@ -214,7 +228,68 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
         .add_child(builder, LogicalPosition::new(bounds.x, bounds.y), LogicalSize::new(bounds.width.max(1.0), bounds.height.max(1.0)))
         .map_err(|e| format!("Sekme açılamadı (WebView2): {e}"))?;
     if (zoom - 1.0).abs() > f64::EPSILON { let _ = webview.set_zoom(zoom); }
+    #[cfg(windows)]
+    win::setup(&webview, app.clone(), l);
     Ok(())
+}
+
+/// Windows'a ozel WebView2 ayarlari: site tam ekrana gecince haber ver, arka plandaki sekmelerin bellegini azalt.
+#[cfg(windows)]
+mod win {
+    use super::TabEvent;
+    use tauri::{AppHandle, Emitter};
+    use webview2_com::{take_pwstr, ContainsFullScreenElementChangedEventHandler, WebResourceRequestedEventHandler};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2WebResourceRequestedEventArgs,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows::core::{w, Interface, PWSTR};
+
+    pub fn setup(wv: &tauri::Webview, app: AppHandle, label: String) {
+        let _ = wv.with_webview(move |pw| unsafe {
+            let Ok(core) = pw.controller().CoreWebView2() else { return };
+
+            // Site (or. YouTube) tam ekrana gecince arayuze haber ver
+            let handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, _| {
+                let mut on = windows::core::BOOL::default();
+                if let Some(s) = sender { let _ = s.ContainsFullScreenElement(&mut on); }
+                let kind = if on.as_bool() { "fullscreen-on" } else { "fullscreen-off" };
+                let _ = app.emit_to("main", "tab-event", TabEvent { label: label.clone(), kind, url: String::new(), title: String::new() });
+                Ok(())
+            }));
+            let mut token = 0i64;
+            let _ = core.add_ContainsFullScreenElementChanged(&handler, &mut token);
+
+            // Reklam engelleyici: listedeki alan adlarina giden istekleri 403 ile kes
+            let Ok(env) = core.cast::<ICoreWebView2_2>().and_then(|c| c.Environment()) else { return };
+            let _ = core.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+            let blocker = WebResourceRequestedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2WebResourceRequestedEventArgs>| {
+                let Some(args) = args else { return Ok(()) };
+                let mut uri = PWSTR::null();
+                args.Request()?.Uri(&mut uri)?;
+                let uri = take_pwstr(uri);
+                let host = uri.split("://").nth(1).and_then(|r| r.split(['/', ':', '?', '#']).next()).unwrap_or("");
+                if crate::adblock::blocks(host) {
+                    let resp = env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
+                    args.SetResponse(&resp)?;
+                }
+                Ok(())
+            }));
+            let _ = core.add_WebResourceRequested(&blocker, &mut token);
+        });
+    }
+
+    /// Gorunmeyen sekmeler "dusuk bellek" moduna alinir: WebView2 onbellekleri bosaltip RAM'i geri verir.
+    pub fn set_low_memory(wv: &tauri::Webview, low: bool) {
+        let _ = wv.with_webview(move |pw| unsafe {
+            let Ok(core) = pw.controller().CoreWebView2() else { return };
+            if let Ok(c19) = core.cast::<ICoreWebView2_19>() {
+                let level = if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+                let _ = c19.SetMemoryUsageTargetLevel(level);
+            }
+        });
+    }
 }
 
 fn tab(app: &AppHandle, label: &str) -> Result<tauri::Webview, String> {
@@ -242,14 +317,21 @@ pub fn action(app: &AppHandle, label: &str, action: &str) -> Result<(), String> 
 
 /// Yalnizca verilen sekmeyi gosterir, digerlerini gizler. Etiket yoksa hepsi gizlenir
 /// (baslangic sayfasi, ayarlar ve komut paneli gibi arayuz ekranlari icin).
-pub fn show_only(app: &AppHandle, label: Option<&str>, bounds: Bounds) -> Result<(), String> {
+/// Etkin sekmeyi (ve Frost Split acikken yanindaki ikinci sekmeyi) gosterir, digerlerini gizler.
+pub fn show_only(app: &AppHandle, label: Option<&str>, bounds: Bounds, split: Option<(String, Bounds)>) -> Result<(), String> {
     for (l, wv) in app.webviews() {
         if !l.starts_with("tab-") { continue; }
-        if Some(l.as_str()) == label {
-            wv.set_bounds(bounds.rect()).map_err(|e| e.to_string())?;
+        let target = if Some(l.as_str()) == label { Some(bounds) }
+            else { split.as_ref().filter(|(sl, _)| *sl == l).map(|(_, b)| *b) };
+        if let Some(b) = target {
+            wv.set_bounds(b.rect()).map_err(|e| e.to_string())?;
             wv.show().map_err(|e| e.to_string())?;
+            #[cfg(windows)]
+            win::set_low_memory(&wv, false);
         } else {
             let _ = wv.hide();
+            #[cfg(windows)]
+            win::set_low_memory(&wv, true);
         }
     }
     Ok(())

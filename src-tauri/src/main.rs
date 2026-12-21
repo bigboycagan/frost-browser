@@ -1,6 +1,7 @@
 // Release modunda arkada konsol penceresi acilmasin
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adblock;
 mod browser;
 mod db;
 mod import;
@@ -63,9 +64,9 @@ async fn tab_action(caller: Webview, app: AppHandle, label: String, action: Stri
 }
 
 #[tauri::command]
-async fn tab_show(caller: Webview, app: AppHandle, label: Option<String>, bounds: Bounds) -> R<()> {
+async fn tab_show(caller: Webview, app: AppHandle, label: Option<String>, bounds: Bounds, split: Option<(String, Bounds)>) -> R<()> {
     only_ui(&caller)?;
-    browser::show_only(&app, label.as_deref(), bounds)
+    browser::show_only(&app, label.as_deref(), bounds, split)
 }
 
 #[tauri::command]
@@ -94,6 +95,12 @@ fn settings_set(caller: Webview, state: State<'_, AppState>, key: String, value:
     only_ui(&caller)?;
     if key.is_empty() || key.len() > 64 || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("Geçersiz ayar".into());
+    }
+    if key == "adblock" { adblock::set_enabled(value.as_bool().unwrap_or(true)); }
+    if key == "proxy" {
+        if let Some(s) = value.as_str() {
+            if !s.is_empty() && browser::parse_proxy(s).is_none() { return Err("Geçersiz proxy adresi".into()); }
+        }
     }
     if key == "homepage" {
         if let Some(s) = value.as_str() {
@@ -319,7 +326,15 @@ fn main() {
                     Db::open(&dir.join("frost.db")).map_err(std::io::Error::other)?
                 }
             };
+            // Proxy (ayarlarda girilen adres) acilista okunur; tum WebView2'ler ayni ayarla baslamali
+            let proxy = if database.setting("proxyOn").and_then(|v| v.as_bool()).unwrap_or(false) {
+                database.setting_str("proxy").and_then(|s| browser::parse_proxy(&s))
+            } else { None };
+            let _ = browser::PROXY.set(proxy.clone());
             app.manage(AppState { db: Mutex::new(database), private: Mutex::new(HashSet::new()) });
+            let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?;
+            if let Some(p) = proxy { main = main.proxy_url(p); }
+            main.build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

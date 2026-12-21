@@ -59,6 +59,14 @@ pub fn import_csv(conn: &Connection, text: &str) -> Result<usize, String> {
     Ok(n)
 }
 
+pub fn save(conn: &Connection, origin: &str, user: &str, pass: &str) -> Result<(), String> {
+    let secret = protect(pass.as_bytes())?;
+    conn.execute(
+        "INSERT INTO passwords(origin, username, secret) VALUES(?1, ?2, ?3) ON CONFLICT(origin, username) DO UPDATE SET secret=excluded.secret",
+        params![origin, user, secret],
+    ).map(|_| ()).map_err(|e| e.to_string())
+}
+
 pub fn count(conn: &Connection) -> usize {
     conn.query_row("SELECT COUNT(*) FROM passwords", [], |r| r.get::<_, i64>(0)).unwrap_or(0) as usize
 }

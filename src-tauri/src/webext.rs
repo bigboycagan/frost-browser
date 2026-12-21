@@ -9,18 +9,25 @@ use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{take_pwstr, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler,
-    GetCookiesCompletedHandler, PermissionRequestedEventHandler, StateChangedEventHandler};
+    GetCookiesCompletedHandler, NavigationCompletedEventHandler, ScriptDialogOpeningEventHandler, BasicAuthenticationRequestedEventHandler,  PermissionRequestedEventHandler, ProcessFailedEventHandler, StateChangedEventHandler};
 use windows::core::{Interface, HSTRING, PWSTR};
 
 thread_local! {
     static DOWNLOADS: RefCell<HashMap<u64, ICoreWebView2DownloadOperation>> = RefCell::new(HashMap::new());
     static PENDING: RefCell<HashMap<u64, (ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
     static NEXT: Cell<u64> = const { Cell::new(1) };
+    static DIALOGS: RefCell<HashMap<u64, (ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
+    static AUTHS: RefCell<HashMap<u64, (ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
+    // Kaydedilmeyi bekleyen sifre arayuze hic gonderilmez, burada bekler
+    static PW_OFFERS: RefCell<HashMap<u64, (String, String, String)>> = RefCell::new(HashMap::new());
 }
 fn next_id() -> u64 { NEXT.with(|n| { let v = n.get(); n.set(v + 1); v }) }
 
 #[derive(Serialize, Clone)]
 struct DlProgress { id: u64, url: String, path: String, received: i64, total: i64, state: &'static str, risky: bool }
+
+#[derive(Serialize, Clone)]
+struct NetError { label: String, kind: &'static str, url: String }
 
 #[derive(Serialize, Clone)]
 struct PermAsk { id: u64, label: String, origin: String, kind: &'static str }
@@ -49,13 +56,100 @@ fn stored(app: &AppHandle, origin: &str, kind: &str) -> Option<bool> {
     v.get(origin)?.get(kind)?.as_str().map(|s| s == "allow")
 }
 
+#[derive(Serialize, Clone)]
+struct DialogAsk { id: u64, label: String, kind: &'static str, host: String, message: String, value: String }
+
 pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
     let mut token = 0i64;
+    apply_scheme(core);
+    // --- Edge'in kendi pencereleri yerine Frost'unkiler: alert/confirm/prompt ve sifre isteyen siteler
+    if let Ok(st) = core.Settings() {
+        let _ = st.SetAreDefaultScriptDialogsEnabled(false);
+        // Edge'in sifre kaydet balonu ve otomatik doldurma listesi kapali; Frost kendi kasasini kullanir
+        if let Ok(st4) = st.cast::<ICoreWebView2Settings4>() {
+            let _ = st4.SetIsPasswordAutosaveEnabled(false);
+            let _ = st4.SetIsGeneralAutofillEnabled(false);
+        }
+    }
+    let (a, l) = (app.clone(), label.clone());
+    let dlg = ScriptDialogOpeningEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2ScriptDialogOpeningEventArgs>| {
+        let Some(args) = args else { return Ok(()) };
+        let mut k = COREWEBVIEW2_SCRIPT_DIALOG_KIND::default();
+        args.Kind(&mut k)?;
+        let kind = match k {
+            COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT => "alert",
+            COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM => "confirm",
+            COREWEBVIEW2_SCRIPT_DIALOG_KIND_PROMPT => "prompt",
+            _ => "leave",
+        };
+        let mut p = PWSTR::null(); args.Uri(&mut p)?; let uri = take_pwstr(p);
+        let mut p = PWSTR::null(); args.Message(&mut p)?; let message = take_pwstr(p);
+        let mut p = PWSTR::null(); args.DefaultText(&mut p)?; let value = take_pwstr(p);
+        let host = url::Url::parse(&uri).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+        let deferral = args.GetDeferral()?;
+        let id = next_id();
+        DIALOGS.with(|m| m.borrow_mut().insert(id, (args.clone(), deferral)));
+        let _ = a.emit_to("main", "frost-dialog", DialogAsk { id, label: l.clone(), kind, host, message: message.chars().take(2000).collect(), value: value.chars().take(500).collect() });
+        Ok(())
+    }));
+    let _ = core.add_ScriptDialogOpening(&dlg, &mut token);
+    if let Ok(c10) = core.cast::<ICoreWebView2_10>() {
+        let (a, l) = (app.clone(), label.clone());
+        let auth = BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2BasicAuthenticationRequestedEventArgs>| {
+            let Some(args) = args else { return Ok(()) };
+            let mut p = PWSTR::null(); args.Uri(&mut p)?; let uri = take_pwstr(p);
+            let host = url::Url::parse(&uri).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+            let deferral = args.GetDeferral()?;
+            let id = next_id();
+            AUTHS.with(|m| m.borrow_mut().insert(id, (args.clone(), deferral)));
+            let _ = a.emit_to("main", "frost-dialog", DialogAsk { id, label: l.clone(), kind: "auth", host, message: String::new(), value: String::new() });
+            Ok(())
+        }));
+        let _ = c10.add_BasicAuthenticationRequested(&auth, &mut token);
+    }
+    // --- Edge'in kendi hata sayfasi yerine Frost'un sayfasi (logo/marka gorunmez)
+    if let Ok(st) = core.Settings() { let _ = st.SetIsBuiltInErrorPageEnabled(false); }
+    let (a, l) = (app.clone(), label.clone());
+    let nav = NavigationCompletedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, args: Option<ICoreWebView2NavigationCompletedEventArgs>| {
+        let Some(args) = args else { return Ok(()) };
+        let mut ok = windows::core::BOOL::default();
+        args.IsSuccess(&mut ok)?;
+        if ok.as_bool() { return Ok(()) }
+        let mut st = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+        args.WebErrorStatus(&mut st)?;
+        let kind = match st.0 {
+            14 => return Ok(()), // iptal (Frost'un kendi kisayol yonlendirmeleri, durdurma)
+            1..=5 => "cert",
+            7 => "timeout",
+            11 => "offline",
+            13 => "notfound",
+            17 | 18 => "auth",
+            _ => "refused",
+        };
+        let mut url = String::new();
+        if let Some(s) = sender { let mut p = PWSTR::null(); if s.Source(&mut p).is_ok() { url = take_pwstr(p); } }
+        let _ = a.emit_to("main", "net-error", NetError { label: l.clone(), kind, url });
+        Ok(())
+    }));
+    let _ = core.add_NavigationCompleted(&nav, &mut token);
+    let (a, l) = (app.clone(), label.clone());
+    let crash = ProcessFailedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2ProcessFailedEventArgs>| {
+        let Some(args) = args else { return Ok(()) };
+        let mut k = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        args.ProcessFailedKind(&mut k)?;
+        if k == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED || k == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
+            let _ = a.emit_to("main", "net-error", NetError { label: l.clone(), kind: "crash", url: String::new() });
+        }
+        Ok(())
+    }));
+    let _ = core.add_ProcessFailed(&crash, &mut token);
     // --- Indirmeler
     if let Ok(c4) = core.cast::<ICoreWebView2_4>() {
         let a = app.clone();
         let h = DownloadStartingEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2DownloadStartingEventArgs>| {
             let Some(args) = args else { return Ok(()) };
+            // Edge'in indirme penceresi acilmasin: Frost kendi listesinde gosterir
+            let _ = args.SetHandled(true);
             let op = args.DownloadOperation()?;
             let id = next_id();
             let mut p = PWSTR::null(); let _ = op.Uri(&mut p); let url = take_pwstr(p);
@@ -119,6 +213,8 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
         match stored(&a, &origin, kname) {
             Some(allow) => { args.SetState(if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })?; }
             None => {
+                if let Ok(a3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() { let _ = a3.SetSavesInProfile(false); }
+                if let Ok(a2) = args.cast::<ICoreWebView2PermissionRequestedEventArgs2>() { let _ = a2.SetHandled(true); }
                 let deferral = args.GetDeferral()?;
                 let id = next_id();
                 PENDING.with(|m| m.borrow_mut().insert(id, (args.clone(), deferral)));
@@ -188,4 +284,81 @@ pub fn clear(app: &AppHandle, cache: bool, cookies: bool) {
         let done = ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(())));
         let _ = profile.ClearBrowsingData(kinds, &done);
     });
+}
+
+pub fn dialog_answer(app: &AppHandle, id: u64, ok: bool, text: String) {
+    let _ = app.run_on_main_thread(move || DIALOGS.with(|m| {
+        if let Some((args, deferral)) = m.borrow_mut().remove(&id) {
+            unsafe {
+                if ok {
+                    let _ = args.SetResultText(&HSTRING::from(text.as_str()));
+                    let _ = args.Accept();
+                }
+                let _ = deferral.Complete();
+            }
+        }
+    }));
+}
+
+pub fn auth_answer(app: &AppHandle, id: u64, ok: bool, user: String, pass: String) {
+    let _ = app.run_on_main_thread(move || AUTHS.with(|m| {
+        if let Some((args, deferral)) = m.borrow_mut().remove(&id) {
+            unsafe {
+                if ok {
+                    if let Ok(r) = args.Response() {
+                        let _ = r.SetUserName(&HSTRING::from(user.as_str()));
+                        let _ = r.SetPassword(&HSTRING::from(pass.as_str()));
+                    }
+                } else { let _ = args.SetCancel(true); }
+                let _ = deferral.Complete();
+            }
+        }
+    }));
+}
+
+/// Sayfada giris yapildi: sifreyi bekletir, arayuze sadece site ve kullanici adini sorar
+pub fn offer_password(app: &AppHandle, label: &str, origin: String, user: String, pass: String) {
+    let known = app.state::<AppState>().db.lock().ok()
+        .and_then(|d| crate::passwords::lookup(d.conn(), &origin))
+        .is_some_and(|(u, p)| u == user && p == pass);
+    if known || pass.is_empty() || pass.len() > 500 || user.len() > 300 { return; }
+    let id = next_id();
+    let host = url::Url::parse(&origin).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+    PW_OFFERS.with(|m| { let mut m = m.borrow_mut(); m.clear(); m.insert(id, (origin, user.clone(), pass)); });
+    let _ = app.emit_to("main", "pw-offer", serde_json::json!({ "id": id, "label": label, "host": host, "user": user }));
+}
+
+pub fn pw_answer(app: &AppHandle, id: u64, save: bool) {
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some((origin, user, pass)) = PW_OFFERS.with(|m| m.borrow_mut().remove(&id)) else { return };
+        if !save { return; }
+        if let Ok(d) = a.state::<AppState>().db.lock() { let _ = crate::passwords::save(d.conn(), &origin, &user, &pass); }
+    });
+}
+
+/// Yazdir: Windows'un kendi yazdirma penceresi (Edge onizlemesi yerine)
+pub fn print(wv: &tauri::Webview) {
+    let _ = wv.with_webview(|pw| unsafe {
+        let Ok(core) = pw.controller().CoreWebView2() else { return };
+        if let Ok(c16) = core.cast::<ICoreWebView2_16>() { let _ = c16.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_SYSTEM); }
+    });
+}
+
+/// Sitelerin renk duzeni (prefers-color-scheme): 0 Windows'u izle, 1 acik, 2 koyu.
+/// Frost'un kendi temasi bunu degistirmesin diye her pencere temasi degisiminden ve her yeni sekmeden sonra yeniden uygulanir.
+pub static SCHEME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub unsafe fn apply_scheme(core: &ICoreWebView2) {
+    let v = match SCHEME.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+        2 => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+        _ => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+    };
+    if let Ok(p) = core.cast::<ICoreWebView2_13>().and_then(|c| c.Profile()) { let _ = p.SetPreferredColorScheme(v); }
+}
+
+pub fn set_scheme(app: &AppHandle, scheme: &str) {
+    SCHEME.store(match scheme { "light" => 1, "dark" => 2, _ => 0 }, std::sync::atomic::Ordering::Relaxed);
+    with_core(app, |core| unsafe { apply_scheme(&core) });
 }

@@ -497,6 +497,12 @@ body.light-mode * { backdrop-filter: none !important; -webkit-backdrop-filter: n
 body.no-motion *, body.no-motion *::before, body.no-motion *::after { transition: none !important; animation: none !important; }
 .peek-bar { position: fixed; z-index: 30; top: calc((var(--toolbar-h) - 30px) / 2); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 12px; border-radius: 9px; background: var(--menu); border: 1px solid var(--edge); font-size: 12px; color: var(--label-2); }
 .peek-bar[hidden] { display: none; }
+.frost-modal-wrap { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(0,0,0,.35); }
+.frost-modal { width: min(420px, 90vw); background: var(--menu); border: 1px solid var(--edge); border-radius: 14px; padding: 18px 18px 14px; box-shadow: 0 20px 60px rgba(0,0,0,.45); }
+.frost-modal h2 { font: 600 14px var(--font-display); color: var(--label-2); margin-bottom: 8px; }
+.frost-modal p { font-size: 14px; line-height: 1.45; color: var(--label); white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto; }
+.frost-modal input { width: 100%; margin-top: 12px; }
+.frost-modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .find-bar input { width: 200px; height: 22px; background: transparent; color: var(--label); border: 0; outline: 0; font: inherit; }
 .insecure { font-size: 11px; color: var(--danger); font-weight: 600; }
 .dl-bar { height: 3px; border-radius: 2px; background: var(--fill-2); margin-top: 6px; overflow: hidden; }
@@ -597,6 +603,7 @@ body.light-mode .welcome-panel::after, body.light-mode .welcome-panel::before { 
     <div class="split-handle" id="split-handle"></div>
     <div class="split-bar" id="split-bar"></div>
     <div class="peek-bar find-bar" id="find-bar" hidden><input id="find-input" type="search"><button class="btn" id="find-prev">↑</button><button class="btn" id="find-next">↓</button><button class="btn" id="find-close">✕</button></div>
+    <div class="peek-bar" id="pw-bar" hidden><span id="pw-text"></span><button class="btn primary" id="pw-save"></button><button class="btn" id="pw-no"></button></div>
     <div class="peek-bar" id="perm-bar" hidden><span id="perm-text"></span><button class="btn primary" id="perm-allow"></button><button class="btn" id="perm-deny"></button></div>
     <div class="peek-bar" id="peek-bar" hidden><span id="peek-host"></span><button class="btn" id="peek-open"></button><button class="btn" id="peek-close"></button></div>
     <section class="page" id="page"></section>
@@ -683,7 +690,7 @@ const I18N = {
     today: "Bugün", yesterday: "Dün", remove: "Kaldır", edit: "Düzenle", save: "Kaydet", cancel: "Vazgeç", open: "Aç", showInFolder: "Klasörde göster",
     clearData: "Tarama verilerini temizle", importHtml: "HTML dosyasından içe aktar", importBrowsers: "Diğer tarayıcılardan aktar",
     dlProgress: "İndiriliyor…", dlDone: "Tamamlandı", dlFailed: "Başarısız", dlStarted: (n) => `İndiriliyor: ${n}`, dlFinished: (n) => `İndirildi: ${n}`, dlError: (n) => `İndirilemedi: ${n}`,
-    "set.general": "Genel", "dl.active": "Devam edenler", "dl.pause": "Duraklat", "dl.resume": "Devam et", "dl.cancel": "İptal", "dl.paused": "Duraklatıldı", "dl.risky": "Dikkat: bu dosya bilgisayarında program çalıştırabilir", "dl.riskyToast": (n) => `Dikkat: ${n} bir program dosyası. Sadece güvendiğin bir yerden indirdiysen aç.`, "dl.sure": "Emin misin? Aç", "find.ph": "Sayfada bul", "find.prev": "Önceki", "find.next": "Sonraki", "site.secure": "Bağlantı güvenli (HTTPS)", "site.insecure": "Bağlantı güvenli değil", "site.notSecure": "Güvenli değil", "site.cookies": (n) => n == null ? "Çerezler…" : `${n} çerez`, "site.clearCookies": "Bu sitenin çerezlerini sil", "site.cookiesCleared": "Çerezler silindi", "site.perms": "İzinler", "site.noPerms": "Bu site için kayıtlı izin yok", "site.reset": "Sıfırla", "perm.camera": "kamerayı", "perm.microphone": "mikrofonu", "perm.location": "konumunu", "perm.notifications": "bildirim göndermeyi", "perm.clipboard": "panoyu okumayı", "perm.ask": (h, k) => `${h} ${k} kullanmak istiyor`, "perm.allow": "İzin ver", "perm.deny": "Engelle", "permk.camera": "Kamera", "permk.microphone": "Mikrofon", "permk.location": "Konum", "permk.notifications": "Bildirimler", "permk.clipboard": "Pano", "perm.allowed": "İzinli", "perm.denied": "Engelli", "popup.blocked": "Pop-up engellendi", "popup.open": "Yine de aç", "set.popup": "Pop-up engelleyici", "set.popupHint": "Sen tıklamadan açılmaya çalışan pencereleri durdurur.", "set.cookieBanner": "Çerez bannerlarını otomatik reddet", "set.cookieBannerHint": "Sitelerin çerez sorusunda \"Reddet\"e basar. Reddet yoksa bannerı gizler, asla \"Kabul et\"e basmaz.", "set.clearCache": "Önbellek (sayfa dosyaları)", "set.clearCookiesOnly": "Çerezler ve site verileri", "set.sitePerms": "Site izinleri", "set.newTabRestart": "Yeni açılan sekmelerde geçerli olur", "set.scale": "Arayüz ölçeği", "set.scaleHint": "Frost'un kendi arayüzünü büyütür ya da küçültür. Sayfa yakınlaştırmasından ayrıdır.", "pw.title": "Şifreler", "pw.saved": "Frost'ta kayıtlı şifreler", "pw.count": (n) => `${n} şifre`, "pw.import": "CSV'den aktar", "pw.clear": "Tümünü sil", "pw.imported": (n) => `${n} şifre aktarıldı. Güvenliğin için CSV dosyasını şimdi sil.`, "pw.steps": "Frost diğer tarayıcıların şifre kasasını açmaz, sen dışa aktarırsın:\n1. Chrome/Edge/Opera/Brave: Ayarlar › Şifreler (Şifre Yöneticisi) › Dışa aktar. Firefox: Şifreler › ⋯ › Dışa aktar.\n2. Buradaki \"CSV'den aktar\" ile dosyayı seç.\n3. CSV'yi sil, içinde şifreler açık yazıyor.\nŞifreler Windows hesabınla şifrelenir, sadece kendi sitelerinde otomatik dolar. Hesaplarda oturumun taşınamaz, bir kez giriş yapman gerekir. Frost girişte yeni şifreleri kaydetmeyi de teklif eder.", "welcome.defTitle": "Frost varsayılan tarayıcın olsun mu?", "welcome.defSub": "Diğer uygulamalarda tıkladığın linkler Frost'ta açılır. Windows son onayı kendi ayarlarında ister, orada Frost Browser'ı seçmen yeterli.", "welcome.defYes": "Varsayılan yap", "welcome.defNo": "Şimdi değil", "performance": "Frost Performance", "perf.now": "Frost şu an kullanıyor", "perf.proc": (n) => `${n} işlem`, "perf.reduce": "Tüketimi azalt", "perf.reducing": "Azaltılıyor…", "perf.before": "Önce", "perf.after": "Sonra", "perf.hint": "Frost'un ve WebView2 işlemlerinin Windows'tan okunan özel belleği. Görev Yöneticisi'ndeki değerden biraz farklı olabilir.", "perf.reduceHint": "Arka plandaki sekmeler uyutulur, tıklayınca kaldıkları yerden açılır.", "perf.mode": "Mod", "perf.off": "Bu modda kapalı olanlar", "perf.allOn": "Bu modda her şey açık.", "mode.normal": "Normal", "mode.normalD": "Her şey açık.", "mode.orta": "Orta", "mode.ortaD": "Cam efektleri kapanır, sekmeler en geç 15 dakikada uyur.", "mode.dusuk": "Düşük güç", "mode.dusukD": "Animasyonlar, Clipboard ve Peek de kapanır, sekmeler 5 dakikada uyur.", "mode.hizli": "Hızlı tarayıcı", "mode.hizliD": "Efektler ve Clipboard kapanır, sekmeler uyumaz, geçişler anında olur, reklam engelleyici hep açık.", "f.glass": "Cam efektleri", "f.motion": "Animasyonlar", "f.clip": "Frost Clipboard", "f.peek": "Frost Peek", "f.sleep": (n) => n ? `Sekmeler ${n} dakikada uyur` : `Sekmeler uyumaz`, "peek.open": "Sekmede aç", "peek.close": "Kapat", "peek.off": "Frost Peek bu modda kapalı", "capture": "Frost Capture", "capture.cmd": "Sayfanın görüntüsünü al", "capture.saved": "Görüntü Resimler › Frost klasörüne kaydedildi", "capture.open": "Aç", "capture.fail": "Görüntü alınamadı", "clipboard": "Frost Clipboard", "clip.empty": "Henüz kopyaladığın bir şey yok", "clip.copied": "Panoya kopyalandı", "clip.off": "Frost Clipboard kapalı, Ayarlar'dan açabilirsin", "clip.search": "Kopyaladıklarında ara", "set.clip": "Frost Clipboard", "set.clipHint": "Kopyaladığın metinleri hatırlar (Ctrl+Shift+V). Sadece bellekte durur, Frost kapanınca silinir, gizli sekmelerden hiçbir şey alınmaz.", "sessions": "Frost Sessions", "sess.save": "Sekmeleri oturum olarak kaydet", "sess.saved": "Oturum kaydedildi", "sess.empty": "Kayıtlı oturum yok. Ctrl+K'da \"oturum\" yazıp kaydedebilirsin.", "sess.tabs": (n) => `${n} sekme`, "split.cmd": "Frost Split: yan yana aç", "split.swap": "Tarafları değiştir", "set.frost": "Frost araçları", "set.perfOpen": "Frost Performance'ı aç", "set.proxy": "Proxy", "set.proxyOn": "Proxy kullan", "set.proxyHint": "Kendi VPN ya da proxy servisinin adresini gir (örnek: socks5://127.0.0.1:1080 veya http://adres:8080). Frost yeniden başlayınca geçerli olur.", "set.save": "Kaydet", "set.saved": "Kaydedildi, Frost'u yeniden başlat", "split.open": "Frost Split ile yan yana aç", "split.close": "Frost Split'i kapat", "set.adblock": "Reklam engelleyici", "set.adblockHint": "Bilinen reklam ve izleyici sunucularını engeller. Bir site bozulursa buradan kapatabilirsin.", "set.default": "Varsayılan tarayıcı", "set.defaultHint": "Windows ayarlarında Web tarayıcısı olarak Frost Browser'ı seç.", "set.makeDefault": "Varsayılan yap", "set.language": "Dil", "set.startup": "Açılışta", "set.startup.start": "Başlangıç sayfasını aç", "set.startup.home": "Ana sayfayı aç", "set.startup.restore": "Kaldığım yerden devam et",
+    "set.general": "Genel", "set.siteScheme": "Sitelerin rengi", "set.schemeAuto": "Windows ile aynı", "set.siteSchemeHint": "Google gibi koyu ve açık sürümü olan siteler bu ayarla açılır. Koyu sürümü olmayan siteler değiştirilmez.", "dlg.says": (h) => `${h} diyor ki`, "dlg.ok": "Tamam", "dlg.cancel": "Vazgeç", "dlg.leave": "Bu sayfadan çıkılsın mı?", "dlg.leaveD": "Yaptığın değişiklikler kaydedilmemiş olabilir.", "dlg.leaveOk": "Çık", "dlg.auth": (h) => `${h} giriş istiyor`, "dlg.user": "Kullanıcı adı", "dlg.pass": "Şifre", "dlg.signin": "Giriş yap", "pwo.ask": (h) => `${h} için şifre kaydedilsin mi?`, "pwo.save": "Kaydet", "pwo.no": "Hayır", "pwo.saved": "Şifre kaydedildi", "ne.offline": "İnternete bağlı değilsin", "ne.offlineD": "Bağlantın geri gelince sayfayı yenile.", "ne.notfound": "Bu site bulunamadı", "ne.notfoundD": (h) => `${h} adresi bulunamadı. Adresi kontrol et ya da biraz sonra tekrar dene.`, "ne.timeout": "Site çok geç yanıt verdi", "ne.timeoutD": "Site şu an yavaş ya da meşgul olabilir.", "ne.refused": "Bu siteye bağlanılamadı", "ne.refusedD": "Site şu an kapalı olabilir ya da bağlantı kesildi.", "ne.cert": "Bağlantı güvenli değil", "ne.certD": "Bu sitenin güvenlik sertifikası geçersiz. Bilgilerin çalınabileceği için Frost sayfayı açmadı.", "ne.auth": "Giriş gerekli", "ne.authD": "Bu sayfa kullanıcı adı ve şifre istiyor.", "ne.crash": "Bu sayfa çöktü", "ne.crashD": "Sayfa beklenmedik şekilde kapandı. Diğer sekmelerin etkilenmedi.", "ne.retry": "Tekrar dene", "ne.back": "Geri dön", "dl.active": "Devam edenler", "dl.pause": "Duraklat", "dl.resume": "Devam et", "dl.cancel": "İptal", "dl.paused": "Duraklatıldı", "dl.risky": "Dikkat: bu dosya bilgisayarında program çalıştırabilir", "dl.riskyToast": (n) => `Dikkat: ${n} bir program dosyası. Sadece güvendiğin bir yerden indirdiysen aç.`, "dl.sure": "Emin misin? Aç", "find.ph": "Sayfada bul", "find.prev": "Önceki", "find.next": "Sonraki", "site.secure": "Bağlantı güvenli (HTTPS)", "site.insecure": "Bağlantı güvenli değil", "site.notSecure": "Güvenli değil", "site.cookies": (n) => n == null ? "Çerezler…" : `${n} çerez`, "site.clearCookies": "Bu sitenin çerezlerini sil", "site.cookiesCleared": "Çerezler silindi", "site.perms": "İzinler", "site.noPerms": "Bu site için kayıtlı izin yok", "site.reset": "Sıfırla", "perm.camera": "kamerayı", "perm.microphone": "mikrofonu", "perm.location": "konumunu", "perm.notifications": "bildirim göndermeyi", "perm.clipboard": "panoyu okumayı", "perm.ask": (h, k) => `${h} ${k} kullanmak istiyor`, "perm.allow": "İzin ver", "perm.deny": "Engelle", "permk.camera": "Kamera", "permk.microphone": "Mikrofon", "permk.location": "Konum", "permk.notifications": "Bildirimler", "permk.clipboard": "Pano", "perm.allowed": "İzinli", "perm.denied": "Engelli", "popup.blocked": "Pop-up engellendi", "popup.open": "Yine de aç", "set.popup": "Pop-up engelleyici", "set.popupHint": "Sen tıklamadan açılmaya çalışan pencereleri durdurur.", "set.cookieBanner": "Çerez bannerlarını otomatik reddet", "set.cookieBannerHint": "Sitelerin çerez sorusunda \"Reddet\"e basar. Reddet yoksa bannerı gizler, asla \"Kabul et\"e basmaz.", "set.clearCache": "Önbellek (sayfa dosyaları)", "set.clearCookiesOnly": "Çerezler ve site verileri", "set.sitePerms": "Site izinleri", "set.newTabRestart": "Yeni açılan sekmelerde geçerli olur", "set.scale": "Arayüz ölçeği", "set.scaleHint": "Frost'un kendi arayüzünü büyütür ya da küçültür. Sayfa yakınlaştırmasından ayrıdır.", "pw.title": "Şifreler", "pw.saved": "Frost'ta kayıtlı şifreler", "pw.count": (n) => `${n} şifre`, "pw.import": "CSV'den aktar", "pw.clear": "Tümünü sil", "pw.imported": (n) => `${n} şifre aktarıldı. Güvenliğin için CSV dosyasını şimdi sil.`, "pw.steps": "Frost diğer tarayıcıların şifre kasasını açmaz, sen dışa aktarırsın:\n1. Chrome/Edge/Opera/Brave: Ayarlar › Şifreler (Şifre Yöneticisi) › Dışa aktar. Firefox: Şifreler › ⋯ › Dışa aktar.\n2. Buradaki \"CSV'den aktar\" ile dosyayı seç.\n3. CSV'yi sil, içinde şifreler açık yazıyor.\nŞifreler Windows hesabınla şifrelenir, sadece kendi sitelerinde otomatik dolar. Hesaplarda oturumun taşınamaz, bir kez giriş yapman gerekir. Frost girişte yeni şifreleri kaydetmeyi de teklif eder.", "welcome.defTitle": "Frost varsayılan tarayıcın olsun mu?", "welcome.defSub": "Diğer uygulamalarda tıkladığın linkler Frost'ta açılır. Windows son onayı kendi ayarlarında ister, orada Frost Browser'ı seçmen yeterli.", "welcome.defYes": "Varsayılan yap", "welcome.defNo": "Şimdi değil", "performance": "Frost Performance", "perf.now": "Frost şu an kullanıyor", "perf.proc": (n) => `${n} işlem`, "perf.reduce": "Tüketimi azalt", "perf.reducing": "Azaltılıyor…", "perf.before": "Önce", "perf.after": "Sonra", "perf.hint": "Frost'un ve WebView2 işlemlerinin Windows'tan okunan özel belleği. Görev Yöneticisi'ndeki değerden biraz farklı olabilir.", "perf.reduceHint": "Arka plandaki sekmeler uyutulur, tıklayınca kaldıkları yerden açılır.", "perf.mode": "Mod", "perf.off": "Bu modda kapalı olanlar", "perf.allOn": "Bu modda her şey açık.", "mode.normal": "Normal", "mode.normalD": "Her şey açık.", "mode.orta": "Orta", "mode.ortaD": "Cam efektleri kapanır, sekmeler en geç 15 dakikada uyur.", "mode.dusuk": "Düşük güç", "mode.dusukD": "Animasyonlar, Clipboard ve Peek de kapanır, sekmeler 5 dakikada uyur.", "mode.hizli": "Hızlı tarayıcı", "mode.hizliD": "Efektler ve Clipboard kapanır, sekmeler uyumaz, geçişler anında olur, reklam engelleyici hep açık.", "mode.sade": "Sadece tarayıcı", "mode.sadeD": "En düşük tüketim. Split, Peek, Capture, Clipboard, Sessions ve efektler hiç yüklenmez, sekmeler 5 dakikada uyur. Güvenlik ve reklam engelleyici açık kalır.", "perf.applyTabs": "Yeni açılan sekmelerde tam geçerli olur", "f.glass": "Cam efektleri", "f.motion": "Animasyonlar", "f.clip": "Frost Clipboard", "f.peek": "Frost Peek", "f.sleep": (n) => n ? `Sekmeler ${n} dakikada uyur` : `Sekmeler uyumaz`, "peek.open": "Sekmede aç", "peek.close": "Kapat", "peek.off": "Frost Peek bu modda kapalı", "capture": "Frost Capture", "capture.cmd": "Sayfanın görüntüsünü al", "capture.saved": "Görüntü Resimler › Frost klasörüne kaydedildi", "capture.open": "Aç", "capture.fail": "Görüntü alınamadı", "clipboard": "Frost Clipboard", "clip.empty": "Henüz kopyaladığın bir şey yok", "clip.copied": "Panoya kopyalandı", "clip.off": "Frost Clipboard kapalı, Ayarlar'dan açabilirsin", "clip.search": "Kopyaladıklarında ara", "set.clip": "Frost Clipboard", "set.clipHint": "Kopyaladığın metinleri hatırlar (Ctrl+Shift+V). Sadece bellekte durur, Frost kapanınca silinir, gizli sekmelerden hiçbir şey alınmaz.", "sessions": "Frost Sessions", "sess.save": "Sekmeleri oturum olarak kaydet", "sess.saved": "Oturum kaydedildi", "sess.empty": "Kayıtlı oturum yok. Ctrl+K'da \"oturum\" yazıp kaydedebilirsin.", "sess.tabs": (n) => `${n} sekme`, "split.cmd": "Frost Split: yan yana aç", "split.swap": "Tarafları değiştir", "set.frost": "Frost araçları", "set.perfOpen": "Frost Performance'ı aç", "set.proxy": "Proxy", "set.proxyOn": "Proxy kullan", "set.proxyHint": "Kendi VPN ya da proxy servisinin adresini gir (örnek: socks5://127.0.0.1:1080 veya http://adres:8080). Frost yeniden başlayınca geçerli olur.", "set.save": "Kaydet", "set.saved": "Kaydedildi, Frost'u yeniden başlat", "split.open": "Frost Split ile yan yana aç", "split.close": "Frost Split'i kapat", "set.adblock": "Reklam engelleyici", "set.adblockHint": "Bilinen reklam ve izleyici sunucularını engeller. Bir site bozulursa buradan kapatabilirsin.", "set.default": "Varsayılan tarayıcı", "set.defaultHint": "Windows ayarlarında Web tarayıcısı olarak Frost Browser'ı seç.", "set.makeDefault": "Varsayılan yap", "set.language": "Dil", "set.startup": "Açılışta", "set.startup.start": "Başlangıç sayfasını aç", "set.startup.home": "Ana sayfayı aç", "set.startup.restore": "Kaldığım yerden devam et",
     "set.homepage": "Ana sayfa", "set.homepageHint": "Boş bırakırsan Frost'un başlangıç sayfası açılır.",
     "set.search": "Arama", "set.engine": "Arama motoru",
     "set.look": "Görünüm", "set.themes": "Temalar", "set.newTheme": "Tema oluştur", "set.themeName": "Tema adı", "set.base": "Zemin", "set.dark": "Koyu", "set.light": "Açık", "set.accent": "Vurgu rengi", "set.glass": "Cam efekti", "set.addTheme": "Temayı ekle",
@@ -728,7 +735,7 @@ const I18N = {
     today: "Today", yesterday: "Yesterday", remove: "Remove", edit: "Edit", save: "Save", cancel: "Cancel", open: "Open", showInFolder: "Show in folder",
     clearData: "Clear browsing data", importHtml: "Import from HTML file", importBrowsers: "Import from other browsers",
     dlProgress: "Downloading…", dlDone: "Completed", dlFailed: "Failed", dlStarted: (n) => `Downloading: ${n}`, dlFinished: (n) => `Downloaded: ${n}`, dlError: (n) => `Download failed: ${n}`,
-    "set.general": "General", "dl.active": "In progress", "dl.pause": "Pause", "dl.resume": "Resume", "dl.cancel": "Cancel", "dl.paused": "Paused", "dl.risky": "Caution: this file can run programs on your computer", "dl.riskyToast": (n) => `Caution: ${n} is a program file. Only open it if it came from a source you trust.`, "dl.sure": "Sure? Open", "find.ph": "Find in page", "find.prev": "Previous", "find.next": "Next", "site.secure": "Connection is secure (HTTPS)", "site.insecure": "Connection is not secure", "site.notSecure": "Not secure", "site.cookies": (n) => n == null ? "Cookies…" : `${n} cookies`, "site.clearCookies": "Delete this site's cookies", "site.cookiesCleared": "Cookies deleted", "site.perms": "Permissions", "site.noPerms": "No saved permissions for this site", "site.reset": "Reset", "perm.camera": "your camera", "perm.microphone": "your microphone", "perm.location": "your location", "perm.notifications": "notifications", "perm.clipboard": "your clipboard", "perm.ask": (h, k) => `${h} wants to use ${k}`, "perm.allow": "Allow", "perm.deny": "Block", "permk.camera": "Camera", "permk.microphone": "Microphone", "permk.location": "Location", "permk.notifications": "Notifications", "permk.clipboard": "Clipboard", "perm.allowed": "Allowed", "perm.denied": "Blocked", "popup.blocked": "Pop-up blocked", "popup.open": "Open anyway", "set.popup": "Pop-up blocker", "set.popupHint": "Stops windows that try to open without you clicking.", "set.cookieBanner": "Auto-reject cookie banners", "set.cookieBannerHint": "Presses \"Reject\" on cookie prompts. If there is none it hides the banner, it never presses \"Accept\".", "set.clearCache": "Cache (page files)", "set.clearCookiesOnly": "Cookies and site data", "set.sitePerms": "Site permissions", "set.newTabRestart": "Applies to newly opened tabs", "set.scale": "Interface scale", "set.scaleHint": "Makes Frost's own interface bigger or smaller. Separate from page zoom.", "pw.title": "Passwords", "pw.saved": "Passwords saved in Frost", "pw.count": (n) => `${n} passwords`, "pw.import": "Import CSV", "pw.clear": "Delete all", "pw.imported": (n) => `${n} passwords imported. For your safety, delete the CSV file now.`, "pw.steps": "Frost never opens other browsers' password stores, you export them:\n1. Chrome/Edge/Opera/Brave: Settings › Passwords (Password Manager) › Export. Firefox: Passwords › ⋯ › Export.\n2. Pick the file with \"Import CSV\" here.\n3. Delete the CSV, it contains your passwords in plain text.\nPasswords are encrypted with your Windows account and only fill on their own site. Signed-in sessions can't be moved, you need to sign in once. Frost also offers to save new passwords when you sign in.", "welcome.defTitle": "Make Frost your default browser?", "welcome.defSub": "Links you click in other apps will open in Frost. Windows asks for the final confirmation in its own settings, just pick Frost Browser there.", "welcome.defYes": "Make default", "welcome.defNo": "Not now", "performance": "Frost Performance", "perf.now": "Frost is using", "perf.proc": (n) => `${n} processes`, "perf.reduce": "Reduce usage", "perf.reducing": "Reducing…", "perf.before": "Before", "perf.after": "After", "perf.hint": "Private memory of Frost and its WebView2 processes, as reported by Windows. It can differ slightly from Task Manager.", "perf.reduceHint": "Background tabs go to sleep and reopen where they were when you click them.", "perf.mode": "Mode", "perf.off": "Off in this mode", "perf.allOn": "Everything is on in this mode.", "mode.normal": "Normal", "mode.normalD": "Everything on.", "mode.orta": "Balanced", "mode.ortaD": "Glass effects off, tabs sleep after 15 minutes at most.", "mode.dusuk": "Low power", "mode.dusukD": "Animations, Clipboard and Peek off too, tabs sleep after 5 minutes.", "mode.hizli": "Fast browser", "mode.hizliD": "Effects and Clipboard off, tabs never sleep so switching is instant, ad blocker always on.", "f.glass": "Glass effects", "f.motion": "Animations", "f.clip": "Frost Clipboard", "f.peek": "Frost Peek", "f.sleep": (n) => n ? `Tabs sleep after ${n} minutes` : `Tabs never sleep`, "peek.open": "Open in tab", "peek.close": "Close", "peek.off": "Frost Peek is off in this mode", "capture": "Frost Capture", "capture.cmd": "Take a screenshot of the page", "capture.saved": "Screenshot saved to Pictures › Frost", "capture.open": "Open", "capture.fail": "Couldn't take the screenshot", "clipboard": "Frost Clipboard", "clip.empty": "Nothing copied yet", "clip.copied": "Copied to clipboard", "clip.off": "Frost Clipboard is off, turn it on in Settings", "clip.search": "Search what you copied", "set.clip": "Frost Clipboard", "set.clipHint": "Remembers text you copy (Ctrl+Shift+V). Kept in memory only, cleared when Frost closes, nothing is taken from private tabs.", "sessions": "Frost Sessions", "sess.save": "Save tabs as a session", "sess.saved": "Session saved", "sess.empty": "No saved sessions. Type \"session\" in Ctrl+K to save one.", "sess.tabs": (n) => `${n} tabs`, "split.cmd": "Frost Split: side by side", "split.swap": "Swap sides", "set.frost": "Frost tools", "set.perfOpen": "Open Frost Performance", "set.proxy": "Proxy", "set.proxyOn": "Use a proxy", "set.proxyHint": "Enter the address of your own VPN or proxy service (e.g. socks5://127.0.0.1:1080 or http://host:8080). Takes effect after restarting Frost.", "set.save": "Save", "set.saved": "Saved, restart Frost", "split.open": "Open side by side in Frost Split", "split.close": "Close Frost Split", "set.adblock": "Ad blocker", "set.adblockHint": "Blocks known ad and tracker servers. Turn it off here if a site breaks.", "set.default": "Default browser", "set.defaultHint": "In Windows settings, pick Frost Browser as your web browser.", "set.makeDefault": "Make default", "set.language": "Language", "set.startup": "On startup", "set.startup.start": "Open the start page", "set.startup.home": "Open the home page", "set.startup.restore": "Continue where I left off",
+    "set.general": "General", "set.siteScheme": "Site colors", "set.schemeAuto": "Same as Windows", "set.siteSchemeHint": "Sites with dark and light versions, like Google, open in this scheme. Sites without a dark version are left alone.", "dlg.says": (h) => `${h} says`, "dlg.ok": "OK", "dlg.cancel": "Cancel", "dlg.leave": "Leave this page?", "dlg.leaveD": "Changes you made may not be saved.", "dlg.leaveOk": "Leave", "dlg.auth": (h) => `${h} wants you to sign in`, "dlg.user": "Username", "dlg.pass": "Password", "dlg.signin": "Sign in", "pwo.ask": (h) => `Save password for ${h}?`, "pwo.save": "Save", "pwo.no": "No", "pwo.saved": "Password saved", "ne.offline": "You're not connected to the internet", "ne.offlineD": "Reload the page once you're back online.", "ne.notfound": "This site can't be found", "ne.notfoundD": (h) => `We couldn't find ${h}. Check the address or try again in a bit.`, "ne.timeout": "The site took too long to respond", "ne.timeoutD": "It may be slow or busy right now.", "ne.refused": "Couldn't connect to this site", "ne.refusedD": "It may be down, or the connection dropped.", "ne.cert": "This connection isn't secure", "ne.certD": "This site's security certificate is invalid. Frost didn't open it because your information could be stolen.", "ne.auth": "Sign-in required", "ne.authD": "This page asks for a username and password.", "ne.crash": "This page crashed", "ne.crashD": "It closed unexpectedly. Your other tabs are fine.", "ne.retry": "Try again", "ne.back": "Go back", "dl.active": "In progress", "dl.pause": "Pause", "dl.resume": "Resume", "dl.cancel": "Cancel", "dl.paused": "Paused", "dl.risky": "Caution: this file can run programs on your computer", "dl.riskyToast": (n) => `Caution: ${n} is a program file. Only open it if it came from a source you trust.`, "dl.sure": "Sure? Open", "find.ph": "Find in page", "find.prev": "Previous", "find.next": "Next", "site.secure": "Connection is secure (HTTPS)", "site.insecure": "Connection is not secure", "site.notSecure": "Not secure", "site.cookies": (n) => n == null ? "Cookies…" : `${n} cookies`, "site.clearCookies": "Delete this site's cookies", "site.cookiesCleared": "Cookies deleted", "site.perms": "Permissions", "site.noPerms": "No saved permissions for this site", "site.reset": "Reset", "perm.camera": "your camera", "perm.microphone": "your microphone", "perm.location": "your location", "perm.notifications": "notifications", "perm.clipboard": "your clipboard", "perm.ask": (h, k) => `${h} wants to use ${k}`, "perm.allow": "Allow", "perm.deny": "Block", "permk.camera": "Camera", "permk.microphone": "Microphone", "permk.location": "Location", "permk.notifications": "Notifications", "permk.clipboard": "Clipboard", "perm.allowed": "Allowed", "perm.denied": "Blocked", "popup.blocked": "Pop-up blocked", "popup.open": "Open anyway", "set.popup": "Pop-up blocker", "set.popupHint": "Stops windows that try to open without you clicking.", "set.cookieBanner": "Auto-reject cookie banners", "set.cookieBannerHint": "Presses \"Reject\" on cookie prompts. If there is none it hides the banner, it never presses \"Accept\".", "set.clearCache": "Cache (page files)", "set.clearCookiesOnly": "Cookies and site data", "set.sitePerms": "Site permissions", "set.newTabRestart": "Applies to newly opened tabs", "set.scale": "Interface scale", "set.scaleHint": "Makes Frost's own interface bigger or smaller. Separate from page zoom.", "pw.title": "Passwords", "pw.saved": "Passwords saved in Frost", "pw.count": (n) => `${n} passwords`, "pw.import": "Import CSV", "pw.clear": "Delete all", "pw.imported": (n) => `${n} passwords imported. For your safety, delete the CSV file now.`, "pw.steps": "Frost never opens other browsers' password stores, you export them:\n1. Chrome/Edge/Opera/Brave: Settings › Passwords (Password Manager) › Export. Firefox: Passwords › ⋯ › Export.\n2. Pick the file with \"Import CSV\" here.\n3. Delete the CSV, it contains your passwords in plain text.\nPasswords are encrypted with your Windows account and only fill on their own site. Signed-in sessions can't be moved, you need to sign in once. Frost also offers to save new passwords when you sign in.", "welcome.defTitle": "Make Frost your default browser?", "welcome.defSub": "Links you click in other apps will open in Frost. Windows asks for the final confirmation in its own settings, just pick Frost Browser there.", "welcome.defYes": "Make default", "welcome.defNo": "Not now", "performance": "Frost Performance", "perf.now": "Frost is using", "perf.proc": (n) => `${n} processes`, "perf.reduce": "Reduce usage", "perf.reducing": "Reducing…", "perf.before": "Before", "perf.after": "After", "perf.hint": "Private memory of Frost and its WebView2 processes, as reported by Windows. It can differ slightly from Task Manager.", "perf.reduceHint": "Background tabs go to sleep and reopen where they were when you click them.", "perf.mode": "Mode", "perf.off": "Off in this mode", "perf.allOn": "Everything is on in this mode.", "mode.normal": "Normal", "mode.normalD": "Everything on.", "mode.orta": "Balanced", "mode.ortaD": "Glass effects off, tabs sleep after 15 minutes at most.", "mode.dusuk": "Low power", "mode.dusukD": "Animations, Clipboard and Peek off too, tabs sleep after 5 minutes.", "mode.hizli": "Fast browser", "mode.hizliD": "Effects and Clipboard off, tabs never sleep so switching is instant, ad blocker always on.", "mode.sade": "Browser only", "mode.sadeD": "Lowest usage. Split, Peek, Capture, Clipboard, Sessions and effects aren't loaded at all, tabs sleep after 5 minutes. Security and the ad blocker stay on.", "perf.applyTabs": "Fully applies to newly opened tabs", "f.glass": "Glass effects", "f.motion": "Animations", "f.clip": "Frost Clipboard", "f.peek": "Frost Peek", "f.sleep": (n) => n ? `Tabs sleep after ${n} minutes` : `Tabs never sleep`, "peek.open": "Open in tab", "peek.close": "Close", "peek.off": "Frost Peek is off in this mode", "capture": "Frost Capture", "capture.cmd": "Take a screenshot of the page", "capture.saved": "Screenshot saved to Pictures › Frost", "capture.open": "Open", "capture.fail": "Couldn't take the screenshot", "clipboard": "Frost Clipboard", "clip.empty": "Nothing copied yet", "clip.copied": "Copied to clipboard", "clip.off": "Frost Clipboard is off, turn it on in Settings", "clip.search": "Search what you copied", "set.clip": "Frost Clipboard", "set.clipHint": "Remembers text you copy (Ctrl+Shift+V). Kept in memory only, cleared when Frost closes, nothing is taken from private tabs.", "sessions": "Frost Sessions", "sess.save": "Save tabs as a session", "sess.saved": "Session saved", "sess.empty": "No saved sessions. Type \"session\" in Ctrl+K to save one.", "sess.tabs": (n) => `${n} tabs`, "split.cmd": "Frost Split: side by side", "split.swap": "Swap sides", "set.frost": "Frost tools", "set.perfOpen": "Open Frost Performance", "set.proxy": "Proxy", "set.proxyOn": "Use a proxy", "set.proxyHint": "Enter the address of your own VPN or proxy service (e.g. socks5://127.0.0.1:1080 or http://host:8080). Takes effect after restarting Frost.", "set.save": "Save", "set.saved": "Saved, restart Frost", "split.open": "Open side by side in Frost Split", "split.close": "Close Frost Split", "set.adblock": "Ad blocker", "set.adblockHint": "Blocks known ad and tracker servers. Turn it off here if a site breaks.", "set.default": "Default browser", "set.defaultHint": "In Windows settings, pick Frost Browser as your web browser.", "set.makeDefault": "Make default", "set.language": "Language", "set.startup": "On startup", "set.startup.start": "Open the start page", "set.startup.home": "Open the home page", "set.startup.restore": "Continue where I left off",
     "set.homepage": "Home page", "set.homepageHint": "Leave empty to use Frost's start page.",
     "set.search": "Search", "set.engine": "Search engine",
     "set.look": "Appearance", "set.themes": "Themes", "set.newTheme": "Create a theme", "set.themeName": "Theme name", "set.base": "Base", "set.dark": "Dark", "set.light": "Light", "set.accent": "Accent color", "set.glass": "Glass effect", "set.addTheme": "Add theme",
@@ -858,7 +865,7 @@ async function call(cmd, args, { silent = false } = {}) {
 
 /* ---------------- Ayarlar ve temalar ---------------- */
 let settings = {};
-const DEFAULTS = { lang: "tr", searchEngine: "google", startup: "start", homepage: "", theme: "siyah", lightMode: false, sleepMinutes: 15, downloadDir: "", customThemes: [], sidebarW: 250, firstRunDone: false, adblock: true, proxy: "", proxyOn: false, perfMode: "normal", clipboard: false, sessions: [], tabsTop: false, uiScale: 1, popupBlock: true, cookieBanners: true, perms: {} };
+const DEFAULTS = { lang: "tr", searchEngine: "google", startup: "start", homepage: "", theme: "siyah", lightMode: false, sleepMinutes: 15, downloadDir: "", customThemes: [], sidebarW: 250, firstRunDone: false, adblock: true, proxy: "", proxyOn: false, perfMode: "normal", clipboard: false, sessions: [], tabsTop: false, uiScale: 1, popupBlock: true, cookieBanners: true, perms: {}, siteScheme: "auto" };
 const S = (k) => settings[k] ?? DEFAULTS[k];
 async function setSetting(key, value) {
   settings[key] = value;
@@ -892,7 +899,9 @@ function applyTheme(id = S("theme")) {
     root.style.setProperty("--accent", th.accent);
     root.style.setProperty("--on-accent", luminance(th.accent) > 0.45 ? "#0b0b0c" : "#ffffff");
   } else { root.style.removeProperty("--accent"); root.style.removeProperty("--on-accent"); }
-  appWindow.setTheme?.(base === "acik" ? "light" : "dark").catch?.(() => {});
+  // Pencere temasi WebView2 profilinin renk duzenini de degistirir; ardindan sitelerinkini yeniden uygula
+  Promise.resolve(appWindow.setTheme?.(base === "acik" ? "light" : "dark")).catch(() => {})
+    .finally(() => invoke("site_scheme", { scheme: S("siteScheme") || "auto" }).catch(() => {}));
 }
 /* Frost Performance modlari: hafifledikce once en az onemli ozellik kapanir */
 const MODES = {
@@ -900,6 +909,8 @@ const MODES = {
   orta: { off: ["glass"], sleep: 15 },
   dusuk: { off: ["glass", "motion", "clip", "peek"], sleep: 5 },
   hizli: { off: ["glass", "motion", "clip"], sleep: 0 },
+  // En dusuk: sadece tarayici. Frost'un ekstralari yuklenmez bile; guvenlik uyarilari ve reklam engelleyici (RAM kazandirir) acik
+  sade: { off: ["glass", "motion", "clip", "peek", "split", "capture", "sessions"], sleep: 5 },
 };
 const mode = () => MODES[S("perfMode")] ?? MODES.normal;
 const feature = (name) => !mode().off.includes(name) && (name !== "clip" || !!S("clipboard"));
@@ -1206,6 +1217,7 @@ function syncView() {
   return syncChain;
 }
 function openSplit(withTab) {
+  if (!feature("split")) return;
   const cur = activeTab();
   if (!cur) return;
   let other = withTab && withTab !== cur ? withTab : null;
@@ -1249,6 +1261,58 @@ function closePeek(sync = true) {
 }
 $("#peek-close").addEventListener("click", () => closePeek());
 $("#peek-open").addEventListener("click", () => { const url = peek?.tab.url; closePeek(); if (url) openTab({ url }); });
+
+/* Frost'un kendi pencereleri: alert/confirm/prompt, sayfadan cikis, site girisi (Edge'inkiler yerine) */
+const dialogQueue = [];
+let dialogOpen = false;
+function nextDialog() {
+  if (dialogOpen || !dialogQueue.length) return;
+  const d = dialogQueue.shift();
+  dialogOpen = true;
+  pushOverlay();
+  const input = d.kind === "prompt" ? h("input", { class: "text-input", value: d.value }) : null;
+  const user = d.kind === "auth" ? h("input", { class: "text-input", placeholder: t("dlg.user"), autocomplete: "username" }) : null;
+  const pass = d.kind === "auth" ? h("input", { class: "text-input", type: "password", placeholder: t("dlg.pass"), autocomplete: "current-password" }) : null;
+  const finish = (ok) => {
+    wrap.remove(); dialogOpen = false; popOverlay();
+    if (d.kind === "auth") invoke("auth_answer", { id: d.id, ok, user: user.value, pass: pass.value }).catch(() => {});
+    else invoke("dialog_answer", { id: d.id, ok, text: input ? input.value : "" }).catch(() => {});
+    nextDialog();
+  };
+  const title = d.kind === "auth" ? t("dlg.auth", d.host) : d.kind === "leave" ? t("dlg.leave") : t("dlg.says", d.host || "Frost");
+  const okLabel = d.kind === "auth" ? t("dlg.signin") : d.kind === "leave" ? t("dlg.leaveOk") : t("dlg.ok");
+  const modal = h("div", { class: "frost-modal", role: "dialog", "aria-modal": "true" },
+    h("h2", {}, title),
+    d.kind === "leave" ? h("p", {}, t("dlg.leaveD")) : d.message ? h("p", {}, d.message) : null,
+    input, user, pass,
+    h("div", { class: "actions" },
+      d.kind !== "alert" ? h("button", { class: "btn", onclick: () => finish(false) }, t("dlg.cancel")) : null,
+      h("button", { class: "btn primary", onclick: () => finish(true) }, okLabel)));
+  const wrap = h("div", { class: "frost-modal-wrap" }, modal);
+  wrap.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(d.kind === "alert"); } });
+  document.body.append(wrap);
+  (input ?? user ?? modal.querySelector(".btn.primary")).focus();
+}
+listen("frost-dialog", ({ payload: d }) => { dialogQueue.push(d); nextDialog(); });
+
+/* Sifre kaydet sorusu (sifrenin kendisi arayuze hic gelmez) */
+let pwOffer = null;
+listen("pw-offer", ({ payload: p }) => {
+  pwOffer = p;
+  $("#pw-text").textContent = t("pwo.ask", p.host) + (p.user ? ` · ${p.user}` : "");
+  $("#pw-save").textContent = t("pwo.save"); $("#pw-no").textContent = t("pwo.no");
+  $("#pw-bar").hidden = false;
+  clearTimeout(pwOffer.timer); pwOffer.timer = setTimeout(() => answerPw(false), 30000);
+});
+function answerPw(save) {
+  if (!pwOffer) return;
+  clearTimeout(pwOffer.timer);
+  invoke("pw_answer", { id: pwOffer.id, save }).catch(() => {});
+  if (save) toast(t("pwo.saved"));
+  pwOffer = null; $("#pw-bar").hidden = true;
+}
+$("#pw-save").addEventListener("click", () => answerPw(true));
+$("#pw-no").addEventListener("click", () => answerPw(false));
 
 /* Sayfada bul (Ctrl+F) */
 function openFind() {
@@ -1306,6 +1370,7 @@ const isRisky = (p) => /\.(exe|msi|bat|cmd|com|scr|ps1|vbs|js|jse|wsf|hta|jar|ln
 
 /* Frost Capture */
 function capturePage() {
+  if (!feature("capture")) return;
   const tab = activeTab();
   if (!tab || tab.kind !== "web" || !tab.created) return toast(t("capture.fail"), { error: true });
   invoke("tab_capture", { label: tab.label }).catch(() => toast(t("capture.fail"), { error: true }));
@@ -1323,6 +1388,7 @@ function openClipboard() {
 
 /* Frost Sessions */
 async function saveSession2() {
+  if (!feature("sessions")) return;
   const tabs = ws().tabs.filter((x) => x.kind === "web" && !x.private && /^https?:/.test(x.url)).map((x) => ({ url: x.url, title: tabTitle(x) }));
   if (!tabs.length) return;
   const name = `${tabs[0].title}${tabs.length > 1 ? ` +${tabs.length - 1}` : ""} · ${new Date().toLocaleString(lang === "tr" ? "tr-TR" : "en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
@@ -1356,6 +1422,8 @@ async function reduceUsage() {
 }
 async function setMode(m) {
   await setSetting("perfMode", m);
+  if (!feature("split")) closeSplit();
+  if (!feature("peek")) closePeek();
   if (m === "hizli" && !S("adblock")) await setSetting("adblock", true);
   applyLightMode();
   if (activeTab()?.kind === "performance") renderPage();
@@ -1367,25 +1435,20 @@ async function renderPerformance(tab) {
   const tick = async () => {
     if (activeTab() !== tab) return clearInterval(perfTimer);
     const m = await invoke("perf_memory").catch(() => null);
-    if (m && m.bytes) { num.textContent = mb(m.bytes); sub.textContent = t("perf.proc", m.processes); }
+    if (m && m.bytes) { num.textContent = mb(m.bytes); sub.textContent = perfLast ? `${t("perf.before")} ${mb(perfLast.before)} · ${t("perf.after")} ${mb(perfLast.after)}` : t("perf.proc", m.processes); }
   };
-  const modes = h("div", { class: "mode-grid" }, ...Object.keys(MODES).map((k) =>
-    h("button", { class: "mode-btn", "aria-pressed": String(S("perfMode") === k), onclick: () => setMode(k) },
-      h("div", {}, t("mode." + k)), h("div", { class: "sub" }, t("mode." + k + "D")))));
-  const offList = [...mode().off.map((f) => t("f." + f))];
-  if (mode().sleep !== null) offList.push(t("f.sleep", sleepMinutes()));
+  const cur = S("perfMode") in MODES ? S("perfMode") : "normal";
+  const modes = h("div", { class: "group" }, ...Object.keys(MODES).map((k) =>
+    h("button", { class: "row link", role: "radio", "aria-checked": String(cur === k), style: "width:100%;text-align:left", onclick: () => setMode(k) },
+      h("div", { class: "grow" }, h("div", {}, t("mode." + k)), cur === k ? h("div", { class: "sub", style: "white-space:normal" }, t("mode." + k + "D")) : null),
+      cur === k ? h("span", { class: "lock", style: "width:14px;height:14px;color:var(--accent)", html: P("m3.5 8.5 3 3 6-7", 1.8) }) : null)));
   pageEl.replaceChildren(h("div", { class: "page-inner" },
     h("h1", { class: "page-title" }, t("performance")),
     h("div", { class: "group" },
-      h("div", { class: "row", style: "padding:18px 16px" },
-        h("div", { class: "grow" }, h("div", { class: "sub" }, t("perf.now")), num, sub),
-        h("button", { class: "btn primary", disabled: perfBusy, onclick: reduceUsage }, t(perfBusy ? "perf.reducing" : "perf.reduce"))),
-      perfLast ? h("div", { class: "row" }, h("div", { class: "grow sub" }, `${t("perf.before")}: ${mb(perfLast.before)}  ·  ${t("perf.after")}: ${mb(perfLast.after)}`)) : null),
-    h("p", { class: "group-note" }, `${t("perf.hint")} ${t("perf.reduceHint")}`),
-    h("div", { class: "group-title" }, t("perf.mode")),
-    h("div", { class: "group" }, modes),
-    h("div", { class: "group-title" }, t("perf.off")),
-    h("div", { class: "group" }, offList.length ? offList.map((x) => h("div", { class: "row" }, x)) : h("div", { class: "row" }, t("perf.allOn"))),
+      h("div", { class: "row", style: "padding:20px 16px" },
+        h("div", { class: "grow" }, num, sub),
+        h("button", { class: "btn primary", disabled: perfBusy, title: t("perf.reduceHint"), onclick: reduceUsage }, t(perfBusy ? "perf.reducing" : "perf.reduce")))),
+    modes,
   ));
   tick();
   perfTimer = setInterval(tick, 3000);
@@ -1587,6 +1650,21 @@ function renderPage() {
   ({ start: renderStart, settings: renderSettings, history: renderHistory, bookmarks: renderBookmarks, downloads: renderDownloads, performance: renderPerformance }[tab.kind] ?? renderStart)(tab);
 }
 function renderError(tab) {
+  if (tab.netError) {
+    // Frost'un kendi hata sayfasi (Edge logosu yerine)
+    const k = tab.netError === "notfound" && !navigator.onLine ? "offline" : tab.netError;
+    const desc = k === "notfound" ? t("ne.notfoundD", hostOf(tab.url) || tab.url) : t(`ne.${k}D`);
+    const retry = () => { tab.error = null; tab.netError = null; if (tab.created) { invoke("tab_action", { label: tab.label, action: "reload" }).catch(() => {}); } activate(); };
+    pageEl.replaceChildren(h("div", { class: "page-inner", style: "max-width:520px;padding-top:14vh" },
+      h("span", { class: "brand-mark", style: "width:34px;height:34px;opacity:.5;display:block;margin-bottom:22px", html: icon("mark") }),
+      h("h1", { class: "page-title" }, t(`ne.${k}`)),
+      h("p", { class: "empty", style: "text-align:left;padding:0;line-height:1.5" }, desc),
+      h("div", { style: "margin-top:24px;display:flex;gap:8px" },
+        k === "cert" ? h("button", { class: "btn primary", onclick: () => { tab.error = null; tab.netError = null; invoke("tab_action", { label: tab.label, action: "back" }).catch(() => {}); activate(); } }, t("ne.back"))
+          : h("button", { class: "btn primary", onclick: retry }, t("ne.retry"))),
+    ));
+    return;
+  }
   pageEl.replaceChildren(h("div", { class: "page-inner" },
     h("h1", { class: "page-title" }, t("errorTitle")),
     h("p", { class: "empty" }, tab.error),
@@ -1819,6 +1897,10 @@ function renderSettings(tab) {
       h("button", { class: "btn danger", onclick: async () => { await setSetting("sessions", S("sessions").filter((y) => y.id !== x.id)); drawSess(); } }, t("remove")))) : [h("div", { class: "row sub" }, t("sess.empty"))]));
   };
   drawSess();
+  section("sec-scheme", t("set.siteScheme"),
+    selectRow(t("set.siteScheme"), [["auto", t("set.schemeAuto")], ["dark", t("set.dark")], ["light", t("set.light")]], S("siteScheme") || "auto", async (v) => { await setSetting("siteScheme", v); invoke("site_scheme", { scheme: v }).catch(() => {}); }),
+  );
+  inner.append(h("p", { class: "group-note" }, t("set.siteSchemeHint")));
   section("sec-scale", t("set.scale"),
     selectRow(t("set.scale"), [["0.8", "80%"], ["0.9", "90%"], ["1", "100%"], ["1.1", "110%"], ["1.25", "125%"], ["1.5", "150%"]], String(Number(S("uiScale")) || 1), async (v) => { await setSetting("uiScale", Number(v)); applyUiScale(); }),
   );
@@ -2019,8 +2101,9 @@ async function renderResults() {
       [t("clipboard"), "copy", openClipboard, "clipboard pano kopya"],
       [`${t("sessions")}: ${t("sess.save")}`, "folder", saveSession2, "session oturum kaydet save"],
     ];
-    tools.filter(([label, , , kw]) => match(label) || match(kw)).forEach(([label, ic, run]) => res.push({ group: t("commands"), label, iconName: ic, hint: "Frost", run }));
-    S("sessions").filter((x) => match(x.name) || match(t("sessions"))).slice(0, 6).forEach((x) => res.push({ group: t("commands"), label: `${t("sessions")}: ${x.name}`, iconName: "folder", hint: t("sess.tabs", x.tabs.length), run: () => openSession(x) }));
+    const gate = { [t("split.cmd")]: "split", [`${t("capture")}: ${t("capture.cmd")}`]: "capture", [t("clipboard")]: "clip", [`${t("sessions")}: ${t("sess.save")}`]: "sessions" };
+    tools.filter(([label]) => !gate[label] || feature(gate[label])).filter(([label, , , kw]) => match(label) || match(kw)).forEach(([label, ic, run]) => res.push({ group: t("commands"), label, iconName: ic, hint: "Frost", run }));
+    (feature("sessions") ? S("sessions") : []).filter((x) => match(x.name) || match(t("sessions"))).slice(0, 6).forEach((x) => res.push({ group: t("commands"), label: `${t("sessions")}: ${x.name}`, iconName: "folder", hint: t("sess.tabs", x.tabs.length), run: () => openSession(x) }));
   }
   draw();
   if (q && mode !== "private") {
@@ -2133,7 +2216,7 @@ function tabMenu(e, tab) {
     split && (split.a === tab.id || split.b === tab.id)
       ? { label: t("split.close"), kbd: "Ctrl+Shift+S", run: () => closeSplit() }
       : null,
-    split && (split.a === tab.id || split.b === tab.id)
+    !feature("split") ? null : split && (split.a === tab.id || split.b === tab.id)
       ? { label: t("split.swap"), run: () => swapSplit() }
       : { label: t("split.open"), kbd: "Ctrl+Shift+S", disabled: tab === activeTab() && ws().tabs.length < 2, run: () => openSplit(tab === activeTab() ? null : tab) },
     "-",
@@ -2162,6 +2245,7 @@ function runCommand(cmd) {
     case "fullscreen": return toggleFullscreen();
     case "capture": return capturePage();
     case "find": return openFind();
+    case "print": { const tb = activeTab(); if (tb?.kind === "web" && tb.created) invoke("tab_print", { label: tb.label }).catch(() => {}); return; }
     case "clipboard": return openClipboard();
     case "split": return splitPartner(activeTab()) ? closeSplit() : openSplit(null);
     case "escape": if (!$("#find-bar").hidden) return closeFind(); if (peek) return closePeek(); if (document.body.classList.contains("fullscreen")) toggleFullscreen(false); return;
@@ -2182,6 +2266,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.ctrlKey && e.shiftKey && k === "s") cmd = "split";
   else if (e.ctrlKey && e.shiftKey && k === "e") cmd = "capture";
   else if (e.ctrlKey && !e.shiftKey && k === "f") cmd = "find";
+  else if (e.ctrlKey && !e.shiftKey && k === "p") cmd = "print";
   else if (e.ctrlKey && e.shiftKey && k === "v") cmd = "clipboard";
   else if (e.ctrlKey && k === "t") cmd = "newtab";
   else if (e.ctrlKey && k === "w") cmd = "close";
@@ -2204,6 +2289,7 @@ window.addEventListener("keydown", (e) => {
 /* ---------------- Rust tarafindan gelen olaylar ---------------- */
 listen("tab-event", ({ payload: p }) => {
   const tab = tabByLabel(p.label); if (!tab) return;
+  if (p.kind === "loading" && tab.netError && p.url && p.url !== tab.url) { tab.netError = null; tab.error = null; renderPage(); syncView(); }
   if (p.kind === "loading") { tab.loading = true; if (p.url && p.url !== "about:blank") tab.url = p.url; }
   else if (p.kind === "loaded") { tab.loading = false; if (p.url && p.url !== "about:blank") tab.url = p.url; }
   else if (p.kind === "title") { tab.title = p.title; }
@@ -2229,6 +2315,13 @@ listen("page-msg", ({ payload: p }) => {
   if (p.kind === "clip" && feature("clip")) {
     clips = [p.value, ...clips.filter((c) => c !== p.value)].slice(0, 30);
   }
+});
+listen("net-error", ({ payload: p }) => {
+  const tab = tabByLabel(p.label); if (!tab) return;
+  tab.netError = p.kind; tab.error = t(`ne.${p.kind}`); tab.loading = false;
+  if (p.url && p.url !== "about:blank") tab.url = p.url;
+  updateTab(tab);
+  if (tab === activeTab() || tab === splitPartner(activeTab())) { renderPage(); syncView(); }
 });
 listen("open-tab", ({ payload: p }) => openTab({ url: p.url, private: p.private }));
 listen("page-command", ({ payload: p }) => runCommand(p.command));

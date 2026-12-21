@@ -87,6 +87,7 @@ const SHORTCUT_SCRIPT: &str = r#"
     else if (e.ctrlKey && e.shiftKey && k === "s") c = "split";
     else if (e.ctrlKey && e.shiftKey && k === "e") c = "capture";
     else if (e.ctrlKey && !e.shiftKey && k === "f") c = "find";
+    else if (e.ctrlKey && !e.shiftKey && k === "p") c = "print";
     else if (e.ctrlKey && e.shiftKey && k === "v") c = "clipboard";
     else if (e.ctrlKey && !e.shiftKey && (k === "t")) c = "newtab";
     else if (e.ctrlKey && !e.shiftKey && (k === "w")) c = "close";
@@ -101,6 +102,28 @@ const SHORTCUT_SCRIPT: &str = r#"
     else if (e.altKey && k === "home") c = "home";
     if (c) { e.preventDefault(); e.stopPropagation(); send(c); }
   }, true);
+  const post = (m) => { try { window.chrome.webview.postMessage(JSON.stringify(m)); } catch (_) {} };
+  // Sifre kaydetme: giris formu gonderilince Frost sorar (Edge balonu yerine)
+  const offer = (form) => {
+    const pw = [...form.querySelectorAll('input[type="password"]')].find((x) => x.value);
+    if (!pw) return;
+    const fields = [...form.querySelectorAll('input[type="email"], input[type="text"], input[autocomplete="username"], input:not([type])')].filter((x) => x.value);
+    post({ frost: "pwsave", user: fields.length ? fields[fields.length - 1].value : "", pass: pw.value });
+  };
+  addEventListener("submit", (e) => { if (e.target && e.target.querySelector) offer(e.target); }, true);
+  addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest('button, input[type="submit"]');
+    const f = b && (b.form || b.closest("form"));
+    if (f) offer(f);
+  }, true);
+})();
+"#;
+
+/// Frost'un ekstralari (Peek, Clipboard). "Sadece tarayici" modunda sekmelere hic eklenmez.
+pub static SIMPLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const EXTRAS_SCRIPT: &str = r#"
+(() => {
+  if (window.top !== window) return;
   const post = (m) => { try { window.chrome.webview.postMessage(JSON.stringify(m)); } catch (_) {} };
   // Frost Peek: Shift + tik bir baglantiyi sayfadan cikmadan onizler
   addEventListener("click", (e) => {
@@ -121,7 +144,7 @@ const SHORTCUT_SCRIPT: &str = r#"
 const COMMANDS: &[&str] = &[
     "reopen", "private", "bookmarks", "newtab", "close", "address", "bookmark", "history",
     "downloads", "prevtab", "nexttab", "fullscreen", "escape", "home",
-    "split", "capture", "clipboard", "find", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "split", "capture", "clipboard", "find", "print", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 fn valid_label(label: &str) -> Result<(), String> {
@@ -168,6 +191,7 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
 
     let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url)).additional_browser_args(BROWSER_ARGS);
     if crate::adblock::enabled() { builder = builder.initialization_script(YT_SCRIPT); }
+    if !SIMPLE.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(EXTRAS_SCRIPT); }
     if crate::adblock::POPUPS.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(crate::adblock::POPUP_SCRIPT); }
     if crate::adblock::COOKIE_BANNERS.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(crate::adblock::COOKIE_SCRIPT); }
     if let Some(Some(p)) = PROXY.get() { builder = builder.proxy_url(p.clone()); }
@@ -296,7 +320,7 @@ mod win {
     use tauri::{AppHandle, Emitter};
     use webview2_com::{take_pwstr, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler, FocusChangedEventHandler, TrySuspendCompletedHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2Settings4, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceRequestedEventArgs,
+        ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceRequestedEventArgs,
         COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -321,12 +345,6 @@ mod win {
 
             crate::webext::attach(&core, app2.clone(), label2.clone());
 
-            // WebView2'nin kendi sifre kaydetme/doldurma ozelligi (sitede giris yapinca sorar)
-            if let Ok(settings) = core.Settings().and_then(|st| st.cast::<ICoreWebView2Settings4>()) {
-                let _ = settings.SetIsPasswordAutosaveEnabled(true);
-                let _ = settings.SetIsGeneralAutofillEnabled(true);
-            }
-
             // Frost Split: hangi tarafa tiklandigini arayuz bilsin
             let (app_f, label_f) = (app2.clone(), label2.clone());
             let focus = FocusChangedEventHandler::create(Box::new(move |_, _| {
@@ -345,6 +363,15 @@ mod win {
                 let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return Ok(()) };
                 let kind = v["frost"].as_str().unwrap_or("");
                 let value = match kind {
+                    "pwsave" if !super::is_private(&app_m, &label_m) => {
+                        // Site adresi sayfanin iddiasindan degil, WebView2'nin bildirdigi belge adresinden alinir
+                        let mut src = PWSTR::null();
+                        let origin = if args.Source(&mut src).is_ok() { crate::passwords::origin_of(&take_pwstr(src)) } else { None };
+                        if let (Some(origin), Some(user), Some(pass)) = (origin, v["user"].as_str(), v["pass"].as_str()) {
+                            crate::webext::offer_password(&app_m, &label_m, origin, user.to_string(), pass.to_string());
+                        }
+                        None
+                    }
                     "popup" => v["url"].as_str().and_then(|u| Url::parse(u).ok()).filter(crate::urls::is_tab_safe).map(|u| u.to_string()),
                     "peek" => v["url"].as_str().and_then(|u| Url::parse(u).ok()).filter(crate::urls::is_tab_safe).map(|u| u.to_string()),
                     "clip" if !super::is_private(&app_m, &label_m) => v["text"].as_str().filter(|t| t.len() <= 4000).map(str::to_owned),
@@ -523,6 +550,13 @@ pub fn suspend_hidden(app: &AppHandle, keep: &[String]) {
         #[cfg(windows)]
         win::suspend(&_wv);
     }
+}
+
+pub fn print(app: &AppHandle, label: &str) -> Result<(), String> {
+    let _wv = tab(app, label)?;
+    #[cfg(windows)]
+    crate::webext::print(&_wv);
+    Ok(())
 }
 
 /// Sayfada bul (Ctrl+F): tarayicinin kendi bulma islevi, eslesmeyi secer ve kaydirir

@@ -100,6 +100,7 @@ fn settings_set(caller: Webview, state: State<'_, AppState>, key: String, value:
         return Err("Geçersiz ayar".into());
     }
     if key == "adblock" { adblock::set_enabled(value.as_bool().unwrap_or(true)); }
+    if key == "perfMode" { browser::SIMPLE.store(value.as_str() == Some("sade"), std::sync::atomic::Ordering::Relaxed); }
     if key == "popupBlock" { adblock::POPUPS.store(value.as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed); }
     if key == "cookieBanners" { adblock::COOKIE_BANNERS.store(value.as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed); }
     if key == "proxy" {
@@ -418,6 +419,52 @@ fn site_cookies(caller: Webview, app: AppHandle, url: String, delete: bool) -> R
 }
 
 #[tauri::command]
+fn dialog_answer(caller: Webview, app: AppHandle, id: u64, ok: bool, text: String) -> R<()> {
+    only_ui(&caller)?;
+    #[cfg(windows)]
+    webext::dialog_answer(&app, id, ok, text);
+    #[cfg(not(windows))]
+    let _ = (app, id, ok, text);
+    Ok(())
+}
+
+#[tauri::command]
+fn auth_answer(caller: Webview, app: AppHandle, id: u64, ok: bool, user: String, pass: String) -> R<()> {
+    only_ui(&caller)?;
+    #[cfg(windows)]
+    webext::auth_answer(&app, id, ok, user, pass);
+    #[cfg(not(windows))]
+    let _ = (app, id, ok, user, pass);
+    Ok(())
+}
+
+#[tauri::command]
+fn pw_answer(caller: Webview, app: AppHandle, id: u64, save: bool) -> R<()> {
+    only_ui(&caller)?;
+    #[cfg(windows)]
+    webext::pw_answer(&app, id, save);
+    #[cfg(not(windows))]
+    let _ = (app, id, save);
+    Ok(())
+}
+
+#[tauri::command]
+fn tab_print(caller: Webview, app: AppHandle, label: String) -> R<()> {
+    only_ui(&caller)?;
+    browser::print(&app, &label)
+}
+
+#[tauri::command]
+fn site_scheme(caller: Webview, app: AppHandle, scheme: String) -> R<()> {
+    only_ui(&caller)?;
+    #[cfg(windows)]
+    webext::set_scheme(&app, &scheme);
+    #[cfg(not(windows))]
+    let _ = (app, scheme);
+    Ok(())
+}
+
+#[tauri::command]
 fn find_in_page(caller: Webview, app: AppHandle, label: String, text: String, back: bool) -> R<()> {
     only_ui(&caller)?;
     if text.len() > 500 { return Err("Çok uzun".into()); }
@@ -464,6 +511,7 @@ fn main() {
             } else { None };
             let _ = browser::PROXY.set(proxy.clone());
             if let Some(on) = database.setting("adblock").and_then(|v| v.as_bool()) { adblock::set_enabled(on); }
+            browser::SIMPLE.store(database.setting_str("perfMode").as_deref() == Some("sade"), std::sync::atomic::Ordering::Relaxed);
             if let Some(on) = database.setting("popupBlock").and_then(|v| v.as_bool()) { adblock::POPUPS.store(on, std::sync::atomic::Ordering::Relaxed); }
             if let Some(on) = database.setting("cookieBanners").and_then(|v| v.as_bool()) { adblock::COOKIE_BANNERS.store(on, std::sync::atomic::Ordering::Relaxed); }
             app.manage(AppState { db: Mutex::new(database), private: Mutex::new(HashSet::new()) });
@@ -481,7 +529,7 @@ fn main() {
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
             downloads_list, download_open, clear_data, import_detect, import_run,
-            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, tab_capture, open_path
+            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, tab_capture, open_path
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

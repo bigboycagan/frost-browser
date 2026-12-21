@@ -55,7 +55,9 @@ jobs:
         run: |
           $src = if (Test-Path signed) { "signed" } else { "out" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item "$src/*.exe" dist/
+          Copy-Item "$src/FrostBrowser.exe" dist/Frost-Portable.exe
+          Get-ChildItem "$src/*.exe" | Where-Object Name -ne "FrostBrowser.exe" | Select-Object -First 1 | Copy-Item -Destination dist/Frost-Setup.exe
+          Get-ChildItem dist
 
       - uses: actions/upload-artifact@v4
         with:
@@ -66,4 +68,10 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          name: Frost Browser ${{ github.ref_name }}
           files: dist/*.exe
+          body: |
+            **Frost-Setup.exe**: kurulum dosyası (önerilen). **Frost-Portable.exe**: kurulumsuz tek dosya, WebView2 yüklü olmalı.
+
+            Sürüm henüz imzalı değilse Windows SmartScreen uyarı verebilir: Ek bilgi > Yine de çalıştır.
+            Ayrıntılar: [README](https://github.com/bigboycagan/frost-browser#readme)

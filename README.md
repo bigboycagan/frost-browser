@@ -1,0 +1,69 @@
+# Frost Browser
+
+A light, calm and ad-free web browser for Windows, built with [Tauri](https://tauri.app) on Microsoft Edge WebView2.
+Every tab runs real WebView2, so sites look and work the way they do in Edge and Chrome, while the shell itself stays a few megabytes.
+
+*Türkçe açıklama aşağıda.*
+
+## Features
+
+- Real tabs on WebView2, with back, forward, reload, stop, home, zoom and full screen
+- Smart address bar: `example.com` opens the site, anything else searches (Google, Bing, DuckDuckGo, Yandex or Brave)
+- Vertical tabs, three workspaces, drag to reorder, Ctrl+K command panel
+- Bookmarks, history, recently closed tabs and downloads, stored locally in SQLite
+- Private tabs (not saved to history, cookies dropped when the tab closes)
+- Idle tabs go to sleep and free their memory
+- Import bookmarks and history from Chrome, Edge, Opera, Opera GX, Brave, Vivaldi and Firefox (passwords are never imported)
+- Themes: Black (default), Liquid Glass, Graphite, Sand, Forest, Rose, Light, and your own
+- Turkish and English interface
+- No telemetry: nothing leaves your computer
+
+## Download
+
+Get the latest installer from the Releases page. The builds are not code-signed yet, so Windows SmartScreen shows a warning on first launch: choose **More info**, then **Run anyway**.
+
+## Build from source
+
+Requirements: Windows 10 or 11, Microsoft C++ Build Tools ("Desktop development with C++"), Rust and Node.js LTS.
+
+```
+npm install
+npm run dev      # development
+npm run build    # installer in src-tauri/target/release/bundle/nsis/
+```
+
+| Path | What it does |
+| --- | --- |
+| `src/index.html` | The whole interface (HTML, CSS and JS) |
+| `src-tauri/src/browser.rs` | One WebView2 per tab, navigation rules, downloads, private tabs |
+| `src-tauri/src/db.rs` | SQLite storage |
+| `src-tauri/src/import.rs` | Importing from other browsers |
+| `src-tauri/src/urls.rs` | Address bar parsing and URL safety checks |
+| `scripts/sign-windows.ps1` | Authenticode signing and verification |
+
+## Security
+
+Websites in tabs get no access to Frost's own commands: every command checks that it was called by the Frost interface itself.
+Only `http`, `https` and `about:blank` open in tabs. `mailto:`, `tel:` and `sms:` go to the system app, and every other scheme is blocked.
+
+## License
+
+The code is licensed under the [Mozilla Public License 2.0](LICENSE).
+The Frost name and logo are not covered by the license. See [TRADEMARK.md](TRADEMARK.md).
+
+---
+
+## Türkçe
+
+Frost Browser, Windows için hafif, sakin ve reklamsız bir web tarayıcısı. Tauri ve Microsoft Edge WebView2 ile yapıldı.
+Her sekme gerçek bir WebView2 olduğu için siteler Edge ve Chrome'daki gibi açılır, tarayıcının kendisi ise birkaç megabayt tutar.
+
+**Öne çıkanlar:** dikey sekmeler ve çalışma alanları, akıllı adres çubuğu, yer imleri, geçmiş, indirmeler, gizli sekme,
+uyuyan sekmeler, diğer tarayıcılardan aktarma, 7 hazır tema ve kendi temanı oluşturma, Türkçe ve İngilizce arayüz.
+Hiçbir veri bilgisayarından çıkmaz.
+
+**Lisans:** Kod [MPL-2.0](LICENSE) ile açık kaynaktır. Frost adı ve logosu lisansa dahil değildir, ayrıntılar [TRADEMARK.md](TRADEMARK.md) dosyasında.
+
+---
+
+© 2026 bigboycagan

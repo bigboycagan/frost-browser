@@ -1,0 +1,302 @@
+// Release modunda arkada konsol penceresi acilmasin
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod browser;
+mod db;
+mod import;
+mod urls;
+
+use browser::Bounds;
+use db::Db;
+use std::collections::HashSet;
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, State, Webview};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+pub struct AppState {
+    pub db: Mutex<Db>,
+    /// Gizli sekmelerin etiketleri: bunlarin gecmisi ve indirmeleri kaydedilmez
+    pub private: Mutex<HashSet<String>>,
+}
+
+type R<T> = Result<T, String>;
+
+/// Komutlari yalnizca Frost'un kendi arayuzu ("main") cagirabilir.
+/// Sekmelerde acilan web siteleri bu komutlara asla ulasamaz.
+fn only_ui(caller: &Webview) -> R<()> {
+    if caller.label() == "main" { Ok(()) } else { Err("izin yok".into()) }
+}
+
+fn db<'a>(state: &'a State<AppState>) -> R<std::sync::MutexGuard<'a, Db>> {
+    state.db.lock().map_err(|_| "Veritabanı kilitlendi".to_string())
+}
+
+// ---------------- Sekmeler ----------------
+
+#[tauri::command]
+async fn tab_create(caller: Webview, app: AppHandle, label: String, url: String, private: bool, zoom: f64, bounds: Bounds) -> R<()> {
+    only_ui(&caller)?;
+    browser::create(&app, &label, &url, private, zoom, bounds)
+}
+
+#[tauri::command]
+async fn tab_navigate(caller: Webview, app: AppHandle, state: State<'_, AppState>, label: String, input: String) -> R<String> {
+    only_ui(&caller)?;
+    let engine = db(&state)?.setting_str("searchEngine").unwrap_or_else(|| "google".into());
+    let url = urls::resolve(&input, &engine);
+    browser::navigate(&app, &label, url.clone())?;
+    Ok(url.to_string())
+}
+
+#[tauri::command]
+fn resolve_input(caller: Webview, state: State<'_, AppState>, input: String) -> R<String> {
+    only_ui(&caller)?;
+    let engine = db(&state)?.setting_str("searchEngine").unwrap_or_else(|| "google".into());
+    Ok(urls::resolve(&input, &engine).to_string())
+}
+
+#[tauri::command]
+async fn tab_action(caller: Webview, app: AppHandle, label: String, action: String) -> R<()> {
+    only_ui(&caller)?;
+    browser::action(&app, &label, &action)
+}
+
+#[tauri::command]
+async fn tab_show(caller: Webview, app: AppHandle, label: Option<String>, bounds: Bounds) -> R<()> {
+    only_ui(&caller)?;
+    browser::show_only(&app, label.as_deref(), bounds)
+}
+
+#[tauri::command]
+async fn tab_close(caller: Webview, app: AppHandle, state: State<'_, AppState>, label: String) -> R<()> {
+    only_ui(&caller)?;
+    if let Ok(mut set) = state.private.lock() { set.remove(&label); }
+    browser::close(&app, &label)
+}
+
+#[tauri::command]
+async fn tab_zoom(caller: Webview, app: AppHandle, label: String, factor: f64) -> R<()> {
+    only_ui(&caller)?;
+    browser::zoom(&app, &label, factor)
+}
+
+// ---------------- Ayarlar ----------------
+
+#[tauri::command]
+fn settings_get(caller: Webview, state: State<'_, AppState>) -> R<serde_json::Map<String, serde_json::Value>> {
+    only_ui(&caller)?;
+    db(&state)?.settings_all()
+}
+
+#[tauri::command]
+fn settings_set(caller: Webview, state: State<'_, AppState>, key: String, value: serde_json::Value) -> R<()> {
+    only_ui(&caller)?;
+    if key.is_empty() || key.len() > 64 || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("Geçersiz ayar".into());
+    }
+    if key == "homepage" {
+        if let Some(s) = value.as_str() {
+            if !s.is_empty() {
+                let u = url::Url::parse(s).map_err(|_| "Geçersiz adres".to_string())?;
+                if !urls::is_tab_safe(&u) { return Err("Geçersiz adres".into()); }
+            }
+        }
+    }
+    db(&state)?.set_setting(&key, &value)
+}
+
+#[tauri::command]
+async fn pick_download_dir(caller: Webview, app: AppHandle) -> R<Option<String>> {
+    only_ui(&caller)?;
+    let picked = app.dialog().file().blocking_pick_folder();
+    Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string()))
+}
+
+// ---------------- Yer imleri ----------------
+
+fn web_url(u: &str) -> R<String> {
+    let parsed = url::Url::parse(u).map_err(|_| "Geçersiz adres".to_string())?;
+    if matches!(parsed.scheme(), "http" | "https") { Ok(parsed.to_string()) } else { Err("Yalnızca web adresleri".into()) }
+}
+
+#[tauri::command]
+fn bookmarks_list(caller: Webview, state: State<'_, AppState>) -> R<Vec<db::Bookmark>> {
+    only_ui(&caller)?;
+    db(&state)?.bookmarks()
+}
+
+#[tauri::command]
+fn bookmark_add(caller: Webview, state: State<'_, AppState>, title: String, url: String) -> R<()> {
+    only_ui(&caller)?;
+    let url = web_url(&url)?;
+    db(&state)?.bookmark_add(title.trim(), &url)
+}
+
+#[tauri::command]
+fn bookmark_update(caller: Webview, state: State<'_, AppState>, id: i64, title: String, url: String) -> R<()> {
+    only_ui(&caller)?;
+    let url = web_url(&url)?;
+    db(&state)?.bookmark_update(id, title.trim(), &url)
+}
+
+#[tauri::command]
+fn bookmark_remove(caller: Webview, state: State<'_, AppState>, id: Option<i64>, url: Option<String>) -> R<()> {
+    only_ui(&caller)?;
+    let d = db(&state)?;
+    if let Some(id) = id { d.bookmark_remove(id)?; }
+    if let Some(url) = url { d.bookmark_remove_url(&url)?; }
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct ImportedMark { title: String, url: String }
+
+#[tauri::command]
+fn bookmarks_import_html(caller: Webview, state: State<'_, AppState>, items: Vec<ImportedMark>) -> R<usize> {
+    only_ui(&caller)?;
+    let d = db(&state)?;
+    let mut n = 0;
+    for m in items.iter().take(20_000) {
+        if let Ok(url) = web_url(&m.url) {
+            if d.bookmark_add(&m.title, &url).is_ok() { n += 1; }
+        }
+    }
+    Ok(n)
+}
+
+// ---------------- Gecmis ve kapatilan sekmeler ----------------
+
+#[tauri::command]
+fn history_list(caller: Webview, state: State<'_, AppState>, query: String, limit: i64) -> R<Vec<db::HistoryEntry>> {
+    only_ui(&caller)?;
+    db(&state)?.history(&query, limit.clamp(1, 2000))
+}
+
+#[tauri::command]
+fn top_sites(caller: Webview, state: State<'_, AppState>, limit: i64) -> R<Vec<db::HistoryEntry>> {
+    only_ui(&caller)?;
+    db(&state)?.top_sites(limit.clamp(1, 50))
+}
+
+#[tauri::command]
+fn history_remove(caller: Webview, state: State<'_, AppState>, id: i64) -> R<()> {
+    only_ui(&caller)?;
+    db(&state)?.history_remove(id)
+}
+
+#[tauri::command]
+fn closed_push(caller: Webview, state: State<'_, AppState>, title: String, url: String) -> R<()> {
+    only_ui(&caller)?;
+    let url = web_url(&url)?;
+    db(&state)?.closed_push(&title, &url)
+}
+
+#[tauri::command]
+fn closed_pop(caller: Webview, state: State<'_, AppState>) -> R<Option<db::ClosedTab>> {
+    only_ui(&caller)?;
+    db(&state)?.closed_pop()
+}
+
+#[tauri::command]
+fn closed_list(caller: Webview, state: State<'_, AppState>) -> R<Vec<db::ClosedTab>> {
+    only_ui(&caller)?;
+    db(&state)?.closed_list()
+}
+
+#[tauri::command]
+fn closed_remove(caller: Webview, state: State<'_, AppState>, id: i64) -> R<()> {
+    only_ui(&caller)?;
+    db(&state)?.closed_remove(id)
+}
+
+// ---------------- Indirmeler ----------------
+
+#[tauri::command]
+fn downloads_list(caller: Webview, state: State<'_, AppState>) -> R<Vec<db::Download>> {
+    only_ui(&caller)?;
+    db(&state)?.downloads()
+}
+
+#[tauri::command]
+fn download_open(caller: Webview, app: AppHandle, state: State<'_, AppState>, id: i64, reveal: bool) -> R<()> {
+    only_ui(&caller)?;
+    let d = db(&state)?.download(id)?.ok_or("İndirme bulunamadı")?;
+    if !std::path::Path::new(&d.path).exists() {
+        return Err("Dosya taşınmış ya da silinmiş".into());
+    }
+    if reveal {
+        app.opener().reveal_item_in_dir(&d.path).map_err(|e| e.to_string())
+    } else {
+        app.opener().open_path(&d.path, None::<&str>).map_err(|e| e.to_string())
+    }
+}
+
+// ---------------- Verileri temizleme ----------------
+
+#[tauri::command]
+async fn clear_data(caller: Webview, app: AppHandle, state: State<'_, AppState>, history: bool, cookies: bool, downloads: bool) -> R<()> {
+    only_ui(&caller)?;
+    {
+        let d = db(&state)?;
+        if history { d.history_clear()?; }
+        if downloads { d.downloads_clear()?; }
+    }
+    if cookies {
+        // Tum sekmeler ayni WebView2 profilini paylasir: cerezler, onbellek, site verileri
+        caller.clear_all_browsing_data().map_err(|e| format!("Çerezler temizlenemedi: {e}"))?;
+        let _ = app;
+    }
+    Ok(())
+}
+
+// ---------------- Diger tarayicilardan aktarma ----------------
+
+#[tauri::command]
+fn import_detect(caller: Webview) -> R<Vec<import::Source>> {
+    only_ui(&caller)?;
+    Ok(import::detect())
+}
+
+#[tauri::command]
+async fn import_run(caller: Webview, app: AppHandle, id: String, bookmarks: bool, history: bool) -> R<import::ImportResult> {
+    only_ui(&caller)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let tmp = std::env::temp_dir();
+        let d = state.db.lock().map_err(|_| "Veritabanı kilitlendi".to_string())?;
+        import::run(&d, &id, bookmarks, history, &tmp)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            let database = match Db::open(&dir.join("frost.db")) {
+                Ok(d) => d,
+                Err(err) => {
+                    // Bozuk veritabani: yedekleyip temiz bir tane ac, kullaniciyi bos ekranla birakma
+                    eprintln!("{err}");
+                    let _ = std::fs::rename(dir.join("frost.db"), dir.join(format!("frost.db.bozuk-{}", db::now_ms())));
+                    Db::open(&dir.join("frost.db")).map_err(std::io::Error::other)?
+                }
+            };
+            app.manage(AppState { db: Mutex::new(database), private: Mutex::new(HashSet::new()) });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            tab_create, tab_navigate, resolve_input, tab_action, tab_show, tab_close, tab_zoom,
+            settings_get, settings_set, pick_download_dir,
+            bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
+            history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
+            downloads_list, download_open, clear_data, import_detect, import_run
+        ])
+        .run(tauri::generate_context!())
+        .expect("Frost başlatılamadı");
+}

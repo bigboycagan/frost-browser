@@ -26,6 +26,7 @@ Every tab runs real WebView2, so sites look and work the way they do in Edge and
 - Import bookmarks and history from Chrome, Edge, Opera, Opera GX, Brave, Vivaldi and Firefox (passwords are never imported)
 - Themes: Black (default), Liquid Glass, Graphite, Sand, Forest, Rose, Light, and your own
 - Frost-styled right-click menu and link preview instead of the built-in ones
+- Automatic updates: Frost checks GitHub Releases on startup and installs a new version in one click (signed update files)
 - Turkish and English interface
 - No telemetry: nothing leaves your computer
 

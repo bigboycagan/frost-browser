@@ -135,7 +135,8 @@ const SHORTCUT_SCRIPT: &str = r#"
     m.style.left = Math.max(4, Math.min(mx, innerWidth - w - 4)) + "px";
     m.style.top = Math.max(4, Math.min(my, innerHeight - h - 4)) + "px";
   } });
-  addEventListener("mousedown", (e) => { if (menuEl && !e.composedPath().includes(menuEl)) closeMenu(-1); }, true);
+  // Menu kapali (closed) golge kokte: disaridan bakinca tiklanan oge degil, kokun sahibi gorunur
+  addEventListener("mousedown", (e) => { if (menuEl && !(root && e.composedPath().includes(root.host))) closeMenu(-1); }, true);
   addEventListener("keydown", (e) => { if (menuEl && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(-1); } }, true);
   addEventListener("blur", () => closeMenu(-1));
   addEventListener("scroll", () => closeMenu(-1), true);
@@ -357,7 +358,7 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
 
 /// Windows'a ozel WebView2 ayarlari: site tam ekrana gecince haber ver, arka plandaki sekmelerin bellegini azalt.
 #[cfg(windows)]
-mod win {
+pub mod win {
     use super::{PageMsg, TabEvent};
     use tauri::Url;
     use tauri::{AppHandle, Emitter};
@@ -451,6 +452,34 @@ mod win {
     }
 
     /// Gorunmeyen sekmeler "dusuk bellek" moduna alinir: WebView2 onbellekleri bosaltip RAM'i geri verir.
+    /// Sekmeyi gosterir ama odagi almaz (SW_SHOWNA): arayuzdeki tiklama/surukleme kesilmez
+    pub fn show_no_activate(wv: &tauri::Webview) {
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNA};
+        let _ = wv.with_webview(|pw| unsafe {
+            let c = pw.controller();
+            let mut hwnd = windows::Win32::Foundation::HWND::default();
+            if c.ParentWindow(&mut hwnd).is_ok() && !hwnd.is_invalid() { let _ = ShowWindow(hwnd, SW_SHOWNA); }
+            let _ = c.SetIsVisible(true);
+        });
+    }
+
+    /// Tek bir islemin ozel calisma kumesi (Gorev Yoneticisi "Bellek")
+    pub fn private_ws(pid: u32) -> u64 {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2};
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        unsafe {
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return 0 };
+            let mut c = PROCESS_MEMORY_COUNTERS_EX2 { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
+            let v = if K32GetProcessMemoryInfo(h, &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb).as_bool() { c.PrivateWorkingSetSize as u64 } else {
+                let mut c = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+                if K32GetProcessMemoryInfo(h, &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb).as_bool() { c.PrivateUsage as u64 } else { 0 }
+            };
+            let _ = CloseHandle(h);
+            v
+        }
+    }
+
     pub fn set_low_memory(wv: &tauri::Webview, low: bool) {
         let _ = wv.with_webview(move |pw| unsafe {
             let Ok(core) = pw.controller().CoreWebView2() else { return };
@@ -587,20 +616,36 @@ pub fn action(app: &AppHandle, label: &str, action: &str) -> Result<(), String> 
 /// Yalnizca verilen sekmeyi gosterir, digerlerini gizler. Etiket yoksa hepsi gizlenir
 /// (baslangic sayfasi, ayarlar ve komut paneli gibi arayuz ekranlari icin).
 /// Etkin sekmeyi (ve Frost Split acikken yanindaki ikinci sekmeyi) gosterir, digerlerini gizler.
+type ShownKey = Option<(u64, u64, u64, u64)>;
+static SHOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, ShownKey>>> = std::sync::LazyLock::new(Default::default);
+
 pub fn show_only(app: &AppHandle, label: Option<&str>, bounds: Bounds, extra: Vec<(String, Bounds)>) -> Result<(), String> {
     for (l, wv) in app.webviews() {
         if !l.starts_with("tab-") { continue; }
         let target = if Some(l.as_str()) == label { Some(bounds) }
             else { extra.iter().find(|(sl, _)| *sl == l).map(|(_, b)| *b) };
+        // Ayni durum tekrar uygulanmaz: her senkronda gosterme/boyutlama pencere odagini sayfaya kaydirip
+        // kenar cubugundaki surukleme gibi islemleri bozuyordu
+        let prev = SHOWN.lock().ok().and_then(|m| m.get(&l).copied());
         if let Some(b) = target {
-            wv.set_bounds(b.rect()).map_err(|e| e.to_string())?;
-            wv.show().map_err(|e| e.to_string())?;
-            #[cfg(windows)]
-            win::set_low_memory(&wv, false);
-        } else {
+            let key = Some((b.x.to_bits(), b.y.to_bits(), b.width.to_bits(), b.height.to_bits()));
+            if prev != Some(key) {
+                wv.set_bounds(b.rect()).map_err(|e| e.to_string())?;
+                if !matches!(prev, Some(Some(_))) {
+                    #[cfg(windows)]
+                    win::show_no_activate(&wv);
+                    #[cfg(not(windows))]
+                    wv.show().map_err(|e| e.to_string())?;
+                    #[cfg(windows)]
+                    win::set_low_memory(&wv, false);
+                }
+                if let Ok(mut m) = SHOWN.lock() { m.insert(l.clone(), key); }
+            }
+        } else if prev != Some(None) {
             let _ = wv.hide();
             #[cfg(windows)]
             win::set_low_memory(&wv, true);
+            if let Ok(mut m) = SHOWN.lock() { m.insert(l.clone(), None); }
         }
     }
     Ok(())
@@ -654,6 +699,7 @@ pub fn memory() -> (u64, usize) {
 
 pub fn close(app: &AppHandle, label: &str) -> Result<(), String> {
     valid_label(label)?;
+    if let Ok(mut m) = SHOWN.lock() { m.remove(label); }
     if let Some(wv) = app.get_webview(label) {
         // WebView2 kaynaklari burada serbest birakilir
         wv.close().map_err(|e| e.to_string())?;

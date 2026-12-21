@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{take_pwstr, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler,
-    GetCookiesCompletedHandler, NavigationCompletedEventHandler, ContextMenuRequestedEventHandler, ScriptDialogOpeningEventHandler, BasicAuthenticationRequestedEventHandler,  PermissionRequestedEventHandler, ProcessFailedEventHandler, StateChangedEventHandler};
+    GetCookiesCompletedHandler, NavigationCompletedEventHandler, ContextMenuRequestedEventHandler, ExecuteScriptCompletedHandler, GetProcessExtendedInfosCompletedHandler, ScriptDialogOpeningEventHandler, BasicAuthenticationRequestedEventHandler,  PermissionRequestedEventHandler, ProcessFailedEventHandler, StateChangedEventHandler};
 use windows::core::{Interface, HSTRING, PWSTR};
 
 thread_local! {
@@ -89,9 +89,17 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
             args.SetHandled(true)?;
             let deferral = args.GetDeferral()?;
             let id = next_id();
-            MENUS.with(|m| { let mut m = m.borrow_mut(); m.clear(); m.insert(id, (args.clone(), deferral)); });
-            let js = format!("window.__frostMenu && window.__frostMenu({}, {id})", serde_json::Value::Array(items));
-            let _ = sender.ExecuteScript(&HSTRING::from(js), None);
+            // Onceki menu hala aciksa once onu bitir (bitmeyen erteleme sayfanin tiklamalarini yutar)
+            let old: Vec<u64> = MENUS.with(|m| m.borrow().keys().copied().collect());
+            for o in old { menu_select(o, -1); }
+            MENUS.with(|m| { m.borrow_mut().insert(id, (args.clone(), deferral)); });
+            let js = format!("window.__frostMenu ? (window.__frostMenu({}, {id}), true) : false", serde_json::Value::Array(items));
+            // Sayfada Frost betigi yoksa (yukleniyor, ozel sayfa) menu acilamaz: ertelemeyi hemen bitir
+            let done = ExecuteScriptCompletedHandler::create(Box::new(move |err, res| {
+                if err.is_err() || res != "true" { menu_select(id, -1); }
+                Ok(())
+            }));
+            if sender.ExecuteScript(&HSTRING::from(js), &done).is_err() { menu_select(id, -1); }
             Ok(())
         }));
         let _ = c11.add_ContextMenuRequested(&menu, &mut token);
@@ -406,5 +414,89 @@ pub fn menu_select(id: u64, cmd: i32) {
                 let _ = deferral.Complete();
             }
         }
+    });
+}
+
+/// Sekmenin durumu (uyutmadan once): ses caliyor mu, yarim kalmis video, doldurulmus form, kaydirma ve video zamani
+pub fn tab_state(wv: &tauri::Webview, tx: std::sync::mpsc::Sender<Option<serde_json::Value>>) {
+    let r = wv.with_webview(move |pw| unsafe {
+        let Ok(core) = pw.controller().CoreWebView2() else { let _ = tx.send(None); return };
+        let mut audio = windows::core::BOOL::default();
+        if let Ok(c8) = core.cast::<ICoreWebView2_8>() { let _ = c8.IsDocumentPlayingAudio(&mut audio); }
+        let audio = audio.as_bool();
+        let js = r#"(() => { try {
+  const ms = [...document.querySelectorAll("video,audio")];
+  const playing = ms.some((m) => !m.paused && !m.ended);
+  const part = ms.find((m) => m.currentTime > 1 && !m.ended && (m.duration || 0) > 5);
+  const skip = /^(hidden|password|checkbox|radio|search|submit|button|range|color|file)$/i;
+  const form = [...document.querySelectorAll("input,textarea")].some((i) => !skip.test(i.type || "") && i.value && i.value !== i.defaultValue)
+    || [...document.querySelectorAll("[contenteditable='true'],[contenteditable='']")].some((e) => e.isContentEditable && e.textContent.trim().length > 20);
+  return { playing, partial: !!part, form, y: Math.round(scrollY), t: part ? Math.floor(part.currentTime) : 0 };
+} catch (_) { return null; } })()"#;
+        let tx2 = tx.clone();
+        let done = ExecuteScriptCompletedHandler::create(Box::new(move |err, res| {
+            let mut v: Option<serde_json::Value> = if err.is_ok() { serde_json::from_str(&res).ok() } else { None };
+            if let Some(serde_json::Value::Object(m)) = v.as_mut() { m.insert("audio".into(), audio.into()); }
+            else if audio { v = Some(serde_json::json!({ "audio": true })); }
+            let _ = tx2.send(v);
+            Ok(())
+        }));
+        if core.ExecuteScript(&HSTRING::from(js), &done).is_err() { let _ = tx.send(None); }
+    });
+    let _ = r;
+}
+
+/// Her sekmenin ana cerceve kimligi (process eslemesi icin)
+pub fn frame_id(wv: &tauri::Webview, tx: std::sync::mpsc::Sender<(String, u32)>) {
+    let label = wv.label().to_string();
+    let _ = wv.with_webview(move |pw| unsafe {
+        let mut id = 0u32;
+        if let Ok(core) = pw.controller().CoreWebView2() {
+            if let Ok(c20) = core.cast::<ICoreWebView2_20>() { let _ = c20.FrameId(&mut id); }
+        }
+        let _ = tx.send((label, id));
+    });
+}
+
+/// WebView2 islemleri: (pid, bu islemdeki sayfalarin ust cerceve kimlikleri)
+pub fn process_frames(app: &AppHandle, tx: std::sync::mpsc::Sender<Vec<(u32, Vec<u32>)>>) {
+    with_core(app, move |core| unsafe {
+        let env = core.cast::<ICoreWebView2_2>().and_then(|c| c.Environment()).and_then(|e| e.cast::<ICoreWebView2Environment13>());
+        let Ok(env) = env else { let _ = tx.send(Vec::new()); return };
+        let tx2 = tx.clone();
+        let done = GetProcessExtendedInfosCompletedHandler::create(Box::new(move |_err, list| {
+            let mut out = Vec::new();
+            if let Some(list) = list {
+                let mut n = 0u32; let _ = list.Count(&mut n);
+                for i in 0..n {
+                    let Ok(info) = list.GetValueAtIndex(i) else { continue };
+                    let mut pid = 0i32;
+                    if let Ok(pi) = info.ProcessInfo() { let _ = pi.ProcessId(&mut pid); }
+                    let mut tops = Vec::new();
+                    if let Ok(frames) = info.AssociatedFrameInfos() {
+                        let Ok(it) = frames.GetIterator() else { continue };
+                        for _ in 0..512 {
+                            let mut has = windows::core::BOOL::default();
+                            if it.HasCurrent(&mut has).is_err() || !has.as_bool() { break; }
+                            let Ok(f) = it.GetCurrent() else { break };
+                            let mut more = windows::core::BOOL::default(); let _ = it.MoveNext(&mut more);
+                            // Ust cerceveye kadar cik: reklam/iframe islemleri de o sekmeye sayilir
+                            let mut cur = f.cast::<ICoreWebView2FrameInfo2>().ok();
+                            let mut top = 0u32;
+                            for _ in 0..16 {
+                                let Some(c) = cur.take() else { break };
+                                let mut id = 0u32; let _ = c.FrameId(&mut id); top = id;
+                                cur = c.ParentFrameInfo().ok().and_then(|p| p.cast::<ICoreWebView2FrameInfo2>().ok());
+                            }
+                            if top != 0 && !tops.contains(&top) { tops.push(top); }
+                        }
+                    }
+                    if pid > 0 { out.push((pid as u32, tops)); }
+                }
+            }
+            let _ = tx2.send(out);
+            Ok(())
+        }));
+        if env.GetProcessExtendedInfos(&done).is_err() { let _ = tx.send(Vec::new()); }
     });
 }

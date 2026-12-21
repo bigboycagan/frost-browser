@@ -322,6 +322,113 @@ async fn perf_memory(caller: Webview) -> R<MemInfo> {
     Ok(MemInfo { bytes, processes })
 }
 
+/// Guncelleme: GitHub'daki son yayinin latest.json dosyasina bakar. Hata olursa sessizce None.
+static PENDING_UPDATE: Mutex<Option<tauri_plugin_updater::Update>> = Mutex::new(None);
+
+#[derive(serde::Serialize)]
+struct UpdateInfo { version: String, notes: String }
+
+#[tauri::command]
+async fn update_check(caller: Webview, app: AppHandle) -> R<Option<UpdateInfo>> {
+    only_ui(&caller)?;
+    use tauri_plugin_updater::UpdaterExt;
+    // Imza anahtari henuz eklenmediyse guncelleme denetlenmez (dogrulanamayan dosya kurulmaz)
+    let has_key = app.config().plugins.0.get("updater").and_then(|u| u.get("pubkey")).and_then(|k| k.as_str()).is_some_and(|k| !k.trim().is_empty());
+    if !has_key { return Ok(None) }
+    let Ok(updater) = app.updater() else { return Ok(None) };
+    match updater.check().await {
+        Ok(Some(u)) => {
+            let info = UpdateInfo { version: u.version.clone(), notes: u.body.clone().unwrap_or_default() };
+            *PENDING_UPDATE.lock().unwrap() = Some(u);
+            Ok(Some(info))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Indirir, imzayi dogrular, kurulumu sessiz modda baslatir (Frost kapanip yeni surumle acilir)
+#[tauri::command]
+async fn update_install(caller: Webview, app: AppHandle) -> R<()> {
+    only_ui(&caller)?;
+    let u = PENDING_UPDATE.lock().unwrap().take().ok_or("Güncelleme bulunamadı")?;
+    let mut got = 0usize;
+    let mut last = std::time::Instant::now();
+    let a = app.clone();
+    u.download_and_install(
+        move |n, total| {
+            got += n;
+            if last.elapsed().as_millis() > 250 {
+                last = std::time::Instant::now();
+                let _ = a.emit_to("main", "update-progress", (got as u64, total.unwrap_or(0)));
+            }
+        },
+        || {},
+    ).await.map_err(|e| e.to_string())?;
+    app.restart();
+}
+
+/// Uyutmadan once sekmenin durumu (ses, yarim video, form, kaydirma)
+#[tauri::command]
+async fn tab_state(caller: Webview, app: AppHandle, label: String) -> R<Option<serde_json::Value>> {
+    only_ui(&caller)?;
+    #[cfg(windows)]
+    {
+        let Some(wv) = app.get_webview(&label).filter(|_| label.starts_with("tab-")) else { return Ok(None) };
+        let (tx, rx) = std::sync::mpsc::channel();
+        webext::tab_state(&wv, tx);
+        return Ok(tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(1500)).ok().flatten()).await.ok().flatten());
+    }
+    #[cfg(not(windows))]
+    { let _ = (app, label); Ok(None) }
+}
+
+/// Uyanan sekme kaldigi yere kaydirilir
+#[tauri::command]
+fn tab_scroll(caller: Webview, app: AppHandle, label: String, y: f64) -> R<()> {
+    only_ui(&caller)?;
+    if !label.starts_with("tab-") { return Err("Sekme bulunamadı".into()) }
+    let wv = app.get_webview(&label).ok_or("Sekme bulunamadı")?;
+    let y = if y.is_finite() { y.max(0.0) } else { 0.0 };
+    wv.eval(format!("(() => {{ let n = 0; const go = () => {{ scrollTo(0, {y}); if (Math.abs(scrollY - {y}) > 4 && ++n < 10) setTimeout(go, 300); }}; go(); }})()")).map_err(|e| e.to_string())
+}
+
+#[derive(serde::Serialize)]
+struct TabMem { bytes: u64, shared: usize }
+
+/// Sekmenin gercek RAM'i: o sekmenin cercevelerini calistiran islemlerin ozel calisma kumesi.
+/// Ayni siteden sekmeler bir islemi paylasir: shared = o islemi kullanan diger sekme sayisi.
+#[tauri::command]
+async fn tab_memory(caller: Webview, app: AppHandle, label: String) -> R<Option<TabMem>> {
+    only_ui(&caller)?;
+    #[cfg(windows)]
+    {
+        use std::time::Duration;
+        let tabs: Vec<_> = app.webviews().into_iter().filter(|(l, _)| l.starts_with("tab-")).map(|(_, w)| w).collect();
+        if !tabs.iter().any(|w| w.label() == label) { return Ok(None) }
+        let (tx, rx) = std::sync::mpsc::channel();
+        for w in &tabs { webext::frame_id(w, tx.clone()); }
+        let n = tabs.len();
+        let (ptx, prx) = std::sync::mpsc::channel();
+        webext::process_frames(&app, ptx);
+        let res = tauri::async_runtime::spawn_blocking(move || {
+            let mut ids = std::collections::HashMap::new();
+            for _ in 0..n { if let Ok((l, id)) = rx.recv_timeout(Duration::from_millis(1500)) { ids.insert(l, id); } }
+            let procs = prx.recv_timeout(Duration::from_millis(2000)).unwrap_or_default();
+            let mine = *ids.get(&label)?;
+            if mine == 0 { return None }
+            let my_procs: Vec<&(u32, Vec<u32>)> = procs.iter().filter(|(_, tops)| tops.contains(&mine)).collect();
+            if my_procs.is_empty() { return None }
+            let bytes = my_procs.iter().map(|(pid, _)| browser::win::private_ws(*pid)).sum();
+            // Ana cercevenin islemini paylasan diger sekmeler
+            let shared = ids.iter().filter(|(l, id)| **l != label && my_procs.iter().any(|(_, tops)| tops.contains(id))).count();
+            Some(TabMem { bytes, shared })
+        }).await.map_err(|e| e.to_string())?;
+        return Ok(res);
+    }
+    #[cfg(not(windows))]
+    { let _ = (app, label); Ok(None) }
+}
+
 #[tauri::command]
 fn perf_suspend(caller: Webview, app: AppHandle, keep: Vec<String>) -> R<()> {
     only_ui(&caller)?;
@@ -491,6 +598,7 @@ fn main() {
                 let _ = w.set_focus();
             }
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -529,7 +637,7 @@ fn main() {
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
             downloads_list, download_open, clear_data, import_detect, import_run,
-            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, tab_capture, open_path
+            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, tab_state, tab_scroll, tab_memory, tab_capture, open_path
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

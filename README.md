@@ -20,7 +20,7 @@ Every tab runs real WebView2, so sites look and work the way they do in Edge and
 
 ## Download
 
-Get the latest installer from the Releases page. The builds are not code-signed yet, so Windows SmartScreen shows a warning on first launch: choose **More info**, then **Run anyway**.
+Get the latest installer from the Releases page. The builds are not code-signed yet ([code signing policy](CODE_SIGNING_POLICY.md)), so Windows SmartScreen shows a warning on first launch: choose **More info**, then **Run anyway**.
 
 ## Build from source
 
@@ -40,6 +40,10 @@ npm run build    # installer in src-tauri/target/release/bundle/nsis/
 | `src-tauri/src/import.rs` | Importing from other browsers |
 | `src-tauri/src/urls.rs` | Address bar parsing and URL safety checks |
 | `scripts/sign-windows.ps1` | Authenticode signing and verification |
+
+## Code signing policy
+
+Windows builds are signed for free through the SignPath Foundation open source program. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
 
 ## Security
 

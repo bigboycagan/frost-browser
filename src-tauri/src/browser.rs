@@ -8,6 +8,31 @@ use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBui
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, WebviewUrl};
 use tauri_plugin_opener::OpenerExt;
 
+/// Tum WebView2'ler (arayuz ve sekmeler) ayni argumanlarla baslamali, yoksa ortam paylasilamaz.
+/// Bellek icin: hazirda bekleyen yedek islem, geri-ileri onbellegi ve Edge'in arka plan ozellikleri kapali;
+/// ayni sitenin sekmeleri tek islemi paylasir. Site yalitimi ve SmartScreen acik kalir.
+pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess,BackForwardCache,Translate,msEdgeTranslate,OptimizationHints,MediaRouter,AutofillServerCommunication --process-per-site";
+
+/// YouTube'un video ici reklamlari ayni sunucudan geldigi icin alan adi listesiyle engellenemez.
+/// Bu betik reklam basladiginda videoyu sessize alip sonuna sarar, "Atla" dugmesine basar ve reklam kutularini gizler.
+const YT_SCRIPT: &str = r#"
+(() => {
+  if (window.top !== window || !/(^|\.)youtube\.com$/.test(location.hostname)) return;
+  const css = "ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-companion-slot-renderer,#player-ads,#masthead-ad,.ytp-ad-overlay-container,ytd-rich-item-renderer:has(ytd-ad-slot-renderer){display:none!important}";
+  const addCss = () => { if (document.documentElement && !document.getElementById("frost-yt")) { const st = document.createElement("style"); st.id = "frost-yt"; st.textContent = css; document.documentElement.appendChild(st); } };
+  const tick = () => {
+    addCss();
+    const player = document.querySelector(".html5-video-player");
+    if (!player || !player.classList.contains("ad-showing")) return;
+    const v = player.querySelector("video");
+    if (v) { v.muted = true; if (isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration; }
+    const skip = player.querySelector(".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern");
+    if (skip) skip.click();
+  };
+  setInterval(tick, 300);
+})();
+"#;
+
 /// Acilista belirlenen proxy (yoksa None). Degisiklik yeniden baslatinca gecerli olur.
 pub static PROXY: std::sync::OnceLock<Option<Url>> = std::sync::OnceLock::new();
 
@@ -35,6 +60,9 @@ impl Bounds {
 struct TabEvent { label: String, kind: &'static str, url: String, title: String }
 
 #[derive(Serialize, Clone)]
+struct PageMsg { label: String, kind: String, value: String }
+
+#[derive(Serialize, Clone)]
 struct PageCommand { label: String, command: String }
 
 #[derive(Serialize, Clone)]
@@ -57,6 +85,8 @@ const SHORTCUT_SCRIPT: &str = r#"
     else if (e.ctrlKey && e.shiftKey && k === "n") c = "private";
     else if (e.ctrlKey && e.shiftKey && k === "b") c = "bookmarks";
     else if (e.ctrlKey && e.shiftKey && k === "s") c = "split";
+    else if (e.ctrlKey && e.shiftKey && k === "e") c = "capture";
+    else if (e.ctrlKey && e.shiftKey && k === "v") c = "clipboard";
     else if (e.ctrlKey && !e.shiftKey && (k === "t")) c = "newtab";
     else if (e.ctrlKey && !e.shiftKey && (k === "w")) c = "close";
     else if (e.ctrlKey && !e.shiftKey && (k === "l" || k === "k")) c = "address";
@@ -70,13 +100,27 @@ const SHORTCUT_SCRIPT: &str = r#"
     else if (e.altKey && k === "home") c = "home";
     if (c) { e.preventDefault(); e.stopPropagation(); send(c); }
   }, true);
+  const post = (m) => { try { window.chrome.webview.postMessage(JSON.stringify(m)); } catch (_) {} };
+  // Frost Peek: Shift + tik bir baglantiyi sayfadan cikmadan onizler
+  addEventListener("click", (e) => {
+    if (!e.shiftKey || e.button !== 0) return;
+    const a = e.target.closest && e.target.closest("a[href]");
+    if (!a || !/^https?:/.test(a.href)) return;
+    e.preventDefault(); e.stopPropagation();
+    post({ frost: "peek", url: a.href });
+  }, true);
+  // Frost Clipboard: kopyalanan metin (ozellik aciksa arayuz saklar, gizli sekmelerden alinmaz)
+  addEventListener("copy", () => {
+    const s = String(getSelection() || "");
+    if (s && s.length <= 4000) post({ frost: "clip", text: s });
+  }, true);
 })();
 "#;
 
 const COMMANDS: &[&str] = &[
     "reopen", "private", "bookmarks", "newtab", "close", "address", "bookmark", "history",
     "downloads", "prevtab", "nexttab", "fullscreen", "escape", "home",
-    "split", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "split", "capture", "clipboard", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 fn valid_label(label: &str) -> Result<(), String> {
@@ -121,7 +165,8 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
     let (a3, l3) = (app.clone(), l.clone());
     let (a4, l4) = (app.clone(), l.clone());
 
-    let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url));
+    let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url)).additional_browser_args(BROWSER_ARGS);
+    if crate::adblock::enabled() { builder = builder.initialization_script(YT_SCRIPT); }
     if let Some(Some(p)) = PROXY.get() { builder = builder.proxy_url(p.clone()); }
     let builder = builder
         .incognito(private)
@@ -236,17 +281,20 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
 /// Windows'a ozel WebView2 ayarlari: site tam ekrana gecince haber ver, arka plandaki sekmelerin bellegini azalt.
 #[cfg(windows)]
 mod win {
-    use super::TabEvent;
+    use super::{PageMsg, TabEvent};
+    use tauri::Url;
     use tauri::{AppHandle, Emitter};
-    use webview2_com::{take_pwstr, ContainsFullScreenElementChangedEventHandler, WebResourceRequestedEventHandler};
+    use webview2_com::{take_pwstr, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler, TrySuspendCompletedHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2WebResourceRequestedEventArgs,
+        ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceRequestedEventArgs,
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     };
     use windows::core::{w, Interface, PWSTR};
 
     pub fn setup(wv: &tauri::Webview, app: AppHandle, label: String) {
+        let (app2, label2) = (app.clone(), label.clone());
         let _ = wv.with_webview(move |pw| unsafe {
             let Ok(core) = pw.controller().CoreWebView2() else { return };
 
@@ -260,6 +308,27 @@ mod win {
             }));
             let mut token = 0i64;
             let _ = core.add_ContainsFullScreenElementChanged(&handler, &mut token);
+
+            // Sayfadaki Frost betiginden gelen mesajlar (Peek, Clipboard). Sayfa da yazabilir: sadece dogrulanmis iki tur kabul edilir.
+            let (app_m, label_m) = (app2.clone(), label2.clone());
+            let on_msg = WebMessageReceivedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2WebMessageReceivedEventArgs>| {
+                let Some(args) = args else { return Ok(()) };
+                let mut raw = PWSTR::null();
+                if args.TryGetWebMessageAsString(&mut raw).is_err() { return Ok(()) }
+                let raw = take_pwstr(raw);
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return Ok(()) };
+                let kind = v["frost"].as_str().unwrap_or("");
+                let value = match kind {
+                    "peek" => v["url"].as_str().and_then(|u| Url::parse(u).ok()).filter(crate::urls::is_tab_safe).map(|u| u.to_string()),
+                    "clip" if !super::is_private(&app_m, &label_m) => v["text"].as_str().filter(|t| t.len() <= 4000).map(str::to_owned),
+                    _ => None,
+                };
+                if let Some(value) = value {
+                    let _ = app_m.emit_to("main", "page-msg", PageMsg { label: label_m.clone(), kind: kind.to_string(), value });
+                }
+                Ok(())
+            }));
+            let _ = core.add_WebMessageReceived(&on_msg, &mut token);
 
             // Reklam engelleyici: listedeki alan adlarina giden istekleri 403 ile kes
             let Ok(env) = core.cast::<ICoreWebView2_2>().and_then(|c| c.Environment()) else { return };
@@ -290,6 +359,89 @@ mod win {
             }
         });
     }
+
+    /// Gorunmeyen sekmeyi askiya alir (WebView2 TrySuspend): islemciyi birakir, bellegin bir kismini geri verir.
+    pub fn suspend(wv: &tauri::Webview) {
+        let _ = wv.with_webview(|pw| unsafe {
+            let Ok(core) = pw.controller().CoreWebView2() else { return };
+            if let Ok(c3) = core.cast::<ICoreWebView2_3>() {
+                let done = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                let _ = c3.TrySuspend(&done);
+            }
+        });
+    }
+
+    /// Frost Capture: sekmenin gorunen kismini PNG olarak kaydeder.
+    pub fn capture(wv: &tauri::Webview, app: AppHandle, path: std::path::PathBuf) {
+        use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
+        use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+        let _ = wv.with_webview(move |pw| unsafe {
+            let Ok(core) = pw.controller().CoreWebView2() else { return };
+            let Ok(stream) = CreateStreamOnHGlobal(Default::default(), true) else { return };
+            let s2 = stream.clone();
+            let done = CapturePreviewCompletedHandler::create(Box::new(move |res| {
+                let mut ok = res.is_ok();
+                if ok {
+                    ok = false;
+                    if let Ok(hg) = GetHGlobalFromStream(&s2) {
+                        let size = GlobalSize(hg);
+                        let ptr = GlobalLock(hg) as *const u8;
+                        if !ptr.is_null() && size > 0 {
+                            let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
+                            let _ = GlobalUnlock(hg);
+                            ok = std::fs::write(&path, bytes).is_ok();
+                        }
+                    }
+                }
+                let detail = path.display().to_string();
+                let _ = app.emit_to("main", "capture-done", serde_json::json!({ "ok": ok, "path": detail }));
+                Ok(())
+            }));
+            let _ = core.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &done);
+        });
+    }
+
+    /// Frost ve onun WebView2 islemlerinin (alt islemler dahil) toplam ozel bellegi, bayt.
+    pub fn memory() -> (u64, usize) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+        use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
+        unsafe {
+            let me = std::process::id();
+            let mut pairs = Vec::new();
+            if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+                let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+                if Process32FirstW(snap, &mut e).is_ok() {
+                    loop {
+                        pairs.push((e.th32ProcessID, e.th32ParentProcessID));
+                        if Process32NextW(snap, &mut e).is_err() { break; }
+                    }
+                }
+                let _ = CloseHandle(snap);
+            }
+            let mut tree = vec![me];
+            let mut i = 0;
+            while i < tree.len() {
+                let parent = tree[i];
+                for &(pid, ppid) in &pairs {
+                    if ppid == parent && pid != 0 && !tree.contains(&pid) { tree.push(pid); }
+                }
+                i += 1;
+            }
+            let mut total = 0u64;
+            for pid in &tree {
+                if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, *pid) {
+                    let mut c = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+                    if K32GetProcessMemoryInfo(h, &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb).as_bool() {
+                        total += c.PrivateUsage as u64;
+                    }
+                    let _ = CloseHandle(h);
+                }
+            }
+            (total, tree.len())
+        }
+    }
 }
 
 fn tab(app: &AppHandle, label: &str) -> Result<tauri::Webview, String> {
@@ -318,11 +470,11 @@ pub fn action(app: &AppHandle, label: &str, action: &str) -> Result<(), String> 
 /// Yalnizca verilen sekmeyi gosterir, digerlerini gizler. Etiket yoksa hepsi gizlenir
 /// (baslangic sayfasi, ayarlar ve komut paneli gibi arayuz ekranlari icin).
 /// Etkin sekmeyi (ve Frost Split acikken yanindaki ikinci sekmeyi) gosterir, digerlerini gizler.
-pub fn show_only(app: &AppHandle, label: Option<&str>, bounds: Bounds, split: Option<(String, Bounds)>) -> Result<(), String> {
+pub fn show_only(app: &AppHandle, label: Option<&str>, bounds: Bounds, extra: Vec<(String, Bounds)>) -> Result<(), String> {
     for (l, wv) in app.webviews() {
         if !l.starts_with("tab-") { continue; }
         let target = if Some(l.as_str()) == label { Some(bounds) }
-            else { split.as_ref().filter(|(sl, _)| *sl == l).map(|(_, b)| *b) };
+            else { extra.iter().find(|(sl, _)| *sl == l).map(|(_, b)| *b) };
         if let Some(b) = target {
             wv.set_bounds(b.rect()).map_err(|e| e.to_string())?;
             wv.show().map_err(|e| e.to_string())?;
@@ -335,6 +487,37 @@ pub fn show_only(app: &AppHandle, label: Option<&str>, bounds: Bounds, split: Op
         }
     }
     Ok(())
+}
+
+/// Gorunmeyen tum sekmeleri askiya alir.
+pub fn suspend_hidden(app: &AppHandle, keep: &[String]) {
+    for (l, _wv) in app.webviews() {
+        if !l.starts_with("tab-") || keep.contains(&l) { continue; }
+        #[cfg(windows)]
+        win::suspend(&_wv);
+    }
+}
+
+pub fn capture(app: &AppHandle, label: &str, path: std::path::PathBuf) -> Result<(), String> {
+    let _wv = tab(app, label)?;
+    #[cfg(windows)]
+    win::capture(&_wv, app.clone(), path);
+    #[cfg(not(windows))]
+    let _ = path;
+    Ok(())
+}
+
+pub fn low_memory_ui(_wv: &tauri::Webview) {
+    #[cfg(windows)]
+    win::set_low_memory(_wv, true);
+}
+
+/// (bayt, islem sayisi)
+pub fn memory() -> (u64, usize) {
+    #[cfg(windows)]
+    return win::memory();
+    #[cfg(not(windows))]
+    (0, 0)
 }
 
 pub fn close(app: &AppHandle, label: &str) -> Result<(), String> {

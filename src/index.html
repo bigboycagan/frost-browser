@@ -476,6 +476,17 @@ body.fullscreen .content { margin: 0; border-radius: 0; }
 
 /* Hafif mod ve erisilebilirlik */
 body.light-mode * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+body.no-motion *, body.no-motion *::before, body.no-motion *::after { transition: none !important; animation: none !important; }
+.peek-bar { position: fixed; z-index: 30; top: calc((var(--toolbar-h) - 30px) / 2); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 12px; border-radius: 9px; background: var(--menu); border: 1px solid var(--edge); font-size: 12px; color: var(--label-2); }
+.peek-bar[hidden] { display: none; }
+.peek-bar .btn { height: 22px; padding: 0 9px; font-size: 12px; }
+.perf-num { font: 700 44px/1 var(--font-display); letter-spacing: -0.03em; color: var(--label); }
+.perf-sub { font-size: 12px; color: var(--label-3); margin-top: 6px; }
+.mode-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; background: var(--separator); }
+.mode-btn { text-align: left; padding: 12px 14px; background: var(--tile); }
+.mode-btn:hover { background: var(--tile-hover); }
+.mode-btn[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.mode-btn .sub { margin-top: 3px; white-space: normal; }
 body.light-mode .toolbar { background: var(--surface); }
 body.light-mode .palette, body.light-mode .menu, body.light-mode .toast { background: var(--tile); }
 body.light-mode .welcome-panel::after, body.light-mode .welcome-panel::before { display: none; }
@@ -507,7 +518,10 @@ body.light-mode .welcome-panel::after, body.light-mode .welcome-panel::before { 
 
     <div class="section-head">
       <span class="section-label" data-i18n="tabs"></span>
-      <button class="icon-btn pressable" id="new-tab" data-i18n-title="newTabKbd" data-icon="plus"></button>
+      <span style="display:flex;gap:2px">
+        <button class="icon-btn pressable" id="new-private" data-i18n-title="newPrivateKbd" data-icon="mask"></button>
+        <button class="icon-btn pressable" id="new-tab" data-i18n-title="newTabKbd" data-icon="plus"></button>
+      </span>
     </div>
     <div class="tabs-scroll">
       <div class="tabs" id="tabs"><div class="tab-indicator" id="tab-indicator"></div></div>
@@ -545,6 +559,7 @@ body.light-mode .welcome-panel::after, body.light-mode .welcome-panel::before { 
     </header>
     <div class="viewport" id="viewport"></div>
     <div class="split-handle" id="split-handle"></div>
+    <div class="peek-bar" id="peek-bar" hidden><span id="peek-host"></span><button class="btn" id="peek-open"></button><button class="btn" id="peek-close"></button></div>
     <section class="page" id="page"></section>
   </main>
 </div>
@@ -608,7 +623,7 @@ const h = (tag, attrs = {}, ...children) => {
 /* ---------------- Diller ---------------- */
 const I18N = {
   tr: {
-    tabs: "Sekmeler", noTabs: "Açık sekme yok.", newTab: "Yeni sekme", newTabKbd: "Yeni sekme (Ctrl+T)", newPrivateTab: "Yeni gizli sekme",
+    tabs: "Sekmeler", noTabs: "Açık sekme yok.", newTab: "Yeni sekme", newTabKbd: "Yeni sekme (Ctrl+T)", newPrivateTab: "Yeni gizli sekme", newPrivateKbd: "Yeni gizli sekme (Ctrl+Shift+N)",
     bookmarks: "Yer imleri", history: "Geçmiş", downloads: "İndirmeler", settings: "Ayarlar", menu: "Menü",
     back: "Geri", forward: "İleri", reload: "Yenile", stop: "Durdur", home: "Ana sayfa",
     bookmarkThis: "Yer imlerine ekle (Ctrl+D)", bookmarked: "Yer imlerinden çıkar",
@@ -629,7 +644,7 @@ const I18N = {
     today: "Bugün", yesterday: "Dün", remove: "Kaldır", edit: "Düzenle", save: "Kaydet", cancel: "Vazgeç", open: "Aç", showInFolder: "Klasörde göster",
     clearData: "Tarama verilerini temizle", importHtml: "HTML dosyasından içe aktar", importBrowsers: "Diğer tarayıcılardan aktar",
     dlProgress: "İndiriliyor…", dlDone: "Tamamlandı", dlFailed: "Başarısız", dlStarted: (n) => `İndiriliyor: ${n}`, dlFinished: (n) => `İndirildi: ${n}`, dlError: (n) => `İndirilemedi: ${n}`,
-    "set.general": "Genel", "set.proxy": "Proxy", "set.proxyOn": "Proxy kullan", "set.proxyHint": "Kendi VPN ya da proxy servisinin adresini gir (örnek: socks5://127.0.0.1:1080 veya http://adres:8080). Frost yeniden başlayınca geçerli olur.", "set.save": "Kaydet", "set.saved": "Kaydedildi, Frost'u yeniden başlat", "split.open": "Frost Split ile yan yana aç", "split.close": "Frost Split'i kapat", "set.adblock": "Reklam engelleyici", "set.adblockHint": "Bilinen reklam ve izleyici sunucularını engeller. Bir site bozulursa buradan kapatabilirsin.", "set.default": "Varsayılan tarayıcı", "set.defaultHint": "Windows ayarlarında Web tarayıcısı olarak Frost Browser'ı seç.", "set.makeDefault": "Varsayılan yap", "set.language": "Dil", "set.startup": "Açılışta", "set.startup.start": "Başlangıç sayfasını aç", "set.startup.home": "Ana sayfayı aç", "set.startup.restore": "Kaldığım yerden devam et",
+    "set.general": "Genel", "performance": "Frost Performance", "perf.now": "Frost şu an kullanıyor", "perf.proc": (n) => `${n} işlem`, "perf.reduce": "Tüketimi azalt", "perf.reducing": "Azaltılıyor…", "perf.before": "Önce", "perf.after": "Sonra", "perf.hint": "Frost'un ve WebView2 işlemlerinin Windows'tan okunan özel belleği. Görev Yöneticisi'ndeki değerden biraz farklı olabilir.", "perf.reduceHint": "Arka plandaki sekmeler uyutulur, tıklayınca kaldıkları yerden açılır.", "perf.mode": "Mod", "perf.off": "Bu modda kapalı olanlar", "perf.allOn": "Bu modda her şey açık.", "mode.normal": "Normal", "mode.normalD": "Her şey açık.", "mode.orta": "Orta", "mode.ortaD": "Cam efektleri kapanır, sekmeler en geç 15 dakikada uyur.", "mode.dusuk": "Düşük güç", "mode.dusukD": "Animasyonlar, Clipboard ve Peek de kapanır, sekmeler 5 dakikada uyur.", "mode.hizli": "Hızlı tarayıcı", "mode.hizliD": "Efektler ve Clipboard kapanır, sekmeler uyumaz, geçişler anında olur, reklam engelleyici hep açık.", "f.glass": "Cam efektleri", "f.motion": "Animasyonlar", "f.clip": "Frost Clipboard", "f.peek": "Frost Peek", "f.sleep": (n) => n ? `Sekmeler ${n} dakikada uyur` : `Sekmeler uyumaz`, "peek.open": "Sekmede aç", "peek.close": "Kapat", "peek.off": "Frost Peek bu modda kapalı", "capture": "Frost Capture", "capture.cmd": "Sayfanın görüntüsünü al", "capture.saved": "Görüntü Resimler › Frost klasörüne kaydedildi", "capture.open": "Aç", "capture.fail": "Görüntü alınamadı", "clipboard": "Frost Clipboard", "clip.empty": "Henüz kopyaladığın bir şey yok", "clip.copied": "Panoya kopyalandı", "clip.off": "Frost Clipboard kapalı, Ayarlar'dan açabilirsin", "clip.search": "Kopyaladıklarında ara", "set.clip": "Frost Clipboard", "set.clipHint": "Kopyaladığın metinleri hatırlar (Ctrl+Shift+V). Sadece bellekte durur, Frost kapanınca silinir, gizli sekmelerden hiçbir şey alınmaz.", "sessions": "Frost Sessions", "sess.save": "Sekmeleri oturum olarak kaydet", "sess.saved": "Oturum kaydedildi", "sess.empty": "Kayıtlı oturum yok. Ctrl+K'da \"oturum\" yazıp kaydedebilirsin.", "sess.tabs": (n) => `${n} sekme`, "split.cmd": "Frost Split: yan yana aç", "set.frost": "Frost araçları", "set.perfOpen": "Frost Performance'ı aç", "set.proxy": "Proxy", "set.proxyOn": "Proxy kullan", "set.proxyHint": "Kendi VPN ya da proxy servisinin adresini gir (örnek: socks5://127.0.0.1:1080 veya http://adres:8080). Frost yeniden başlayınca geçerli olur.", "set.save": "Kaydet", "set.saved": "Kaydedildi, Frost'u yeniden başlat", "split.open": "Frost Split ile yan yana aç", "split.close": "Frost Split'i kapat", "set.adblock": "Reklam engelleyici", "set.adblockHint": "Bilinen reklam ve izleyici sunucularını engeller. Bir site bozulursa buradan kapatabilirsin.", "set.default": "Varsayılan tarayıcı", "set.defaultHint": "Windows ayarlarında Web tarayıcısı olarak Frost Browser'ı seç.", "set.makeDefault": "Varsayılan yap", "set.language": "Dil", "set.startup": "Açılışta", "set.startup.start": "Başlangıç sayfasını aç", "set.startup.home": "Ana sayfayı aç", "set.startup.restore": "Kaldığım yerden devam et",
     "set.homepage": "Ana sayfa", "set.homepageHint": "Boş bırakırsan Frost'un başlangıç sayfası açılır.",
     "set.search": "Arama", "set.engine": "Arama motoru",
     "set.look": "Görünüm", "set.themes": "Temalar", "set.newTheme": "Tema oluştur", "set.themeName": "Tema adı", "set.base": "Zemin", "set.dark": "Koyu", "set.light": "Açık", "set.accent": "Vurgu rengi", "set.glass": "Cam efekti", "set.addTheme": "Temayı ekle",
@@ -653,7 +668,7 @@ const I18N = {
     "page.start": "Başlangıç",
   },
   en: {
-    tabs: "Tabs", noTabs: "No open tabs.", newTab: "New tab", newTabKbd: "New tab (Ctrl+T)", newPrivateTab: "New private tab",
+    tabs: "Tabs", noTabs: "No open tabs.", newTab: "New tab", newTabKbd: "New tab (Ctrl+T)", newPrivateTab: "New private tab", newPrivateKbd: "New private tab (Ctrl+Shift+N)",
     bookmarks: "Bookmarks", history: "History", downloads: "Downloads", settings: "Settings", menu: "Menu",
     back: "Back", forward: "Forward", reload: "Reload", stop: "Stop", home: "Home",
     bookmarkThis: "Bookmark this page (Ctrl+D)", bookmarked: "Remove bookmark",
@@ -674,7 +689,7 @@ const I18N = {
     today: "Today", yesterday: "Yesterday", remove: "Remove", edit: "Edit", save: "Save", cancel: "Cancel", open: "Open", showInFolder: "Show in folder",
     clearData: "Clear browsing data", importHtml: "Import from HTML file", importBrowsers: "Import from other browsers",
     dlProgress: "Downloading…", dlDone: "Completed", dlFailed: "Failed", dlStarted: (n) => `Downloading: ${n}`, dlFinished: (n) => `Downloaded: ${n}`, dlError: (n) => `Download failed: ${n}`,
-    "set.general": "General", "set.proxy": "Proxy", "set.proxyOn": "Use a proxy", "set.proxyHint": "Enter the address of your own VPN or proxy service (e.g. socks5://127.0.0.1:1080 or http://host:8080). Takes effect after restarting Frost.", "set.save": "Save", "set.saved": "Saved, restart Frost", "split.open": "Open side by side in Frost Split", "split.close": "Close Frost Split", "set.adblock": "Ad blocker", "set.adblockHint": "Blocks known ad and tracker servers. Turn it off here if a site breaks.", "set.default": "Default browser", "set.defaultHint": "In Windows settings, pick Frost Browser as your web browser.", "set.makeDefault": "Make default", "set.language": "Language", "set.startup": "On startup", "set.startup.start": "Open the start page", "set.startup.home": "Open the home page", "set.startup.restore": "Continue where I left off",
+    "set.general": "General", "performance": "Frost Performance", "perf.now": "Frost is using", "perf.proc": (n) => `${n} processes`, "perf.reduce": "Reduce usage", "perf.reducing": "Reducing…", "perf.before": "Before", "perf.after": "After", "perf.hint": "Private memory of Frost and its WebView2 processes, as reported by Windows. It can differ slightly from Task Manager.", "perf.reduceHint": "Background tabs go to sleep and reopen where they were when you click them.", "perf.mode": "Mode", "perf.off": "Off in this mode", "perf.allOn": "Everything is on in this mode.", "mode.normal": "Normal", "mode.normalD": "Everything on.", "mode.orta": "Balanced", "mode.ortaD": "Glass effects off, tabs sleep after 15 minutes at most.", "mode.dusuk": "Low power", "mode.dusukD": "Animations, Clipboard and Peek off too, tabs sleep after 5 minutes.", "mode.hizli": "Fast browser", "mode.hizliD": "Effects and Clipboard off, tabs never sleep so switching is instant, ad blocker always on.", "f.glass": "Glass effects", "f.motion": "Animations", "f.clip": "Frost Clipboard", "f.peek": "Frost Peek", "f.sleep": (n) => n ? `Tabs sleep after ${n} minutes` : `Tabs never sleep`, "peek.open": "Open in tab", "peek.close": "Close", "peek.off": "Frost Peek is off in this mode", "capture": "Frost Capture", "capture.cmd": "Take a screenshot of the page", "capture.saved": "Screenshot saved to Pictures › Frost", "capture.open": "Open", "capture.fail": "Couldn't take the screenshot", "clipboard": "Frost Clipboard", "clip.empty": "Nothing copied yet", "clip.copied": "Copied to clipboard", "clip.off": "Frost Clipboard is off, turn it on in Settings", "clip.search": "Search what you copied", "set.clip": "Frost Clipboard", "set.clipHint": "Remembers text you copy (Ctrl+Shift+V). Kept in memory only, cleared when Frost closes, nothing is taken from private tabs.", "sessions": "Frost Sessions", "sess.save": "Save tabs as a session", "sess.saved": "Session saved", "sess.empty": "No saved sessions. Type \"session\" in Ctrl+K to save one.", "sess.tabs": (n) => `${n} tabs`, "split.cmd": "Frost Split: side by side", "set.frost": "Frost tools", "set.perfOpen": "Open Frost Performance", "set.proxy": "Proxy", "set.proxyOn": "Use a proxy", "set.proxyHint": "Enter the address of your own VPN or proxy service (e.g. socks5://127.0.0.1:1080 or http://host:8080). Takes effect after restarting Frost.", "set.save": "Save", "set.saved": "Saved, restart Frost", "split.open": "Open side by side in Frost Split", "split.close": "Close Frost Split", "set.adblock": "Ad blocker", "set.adblockHint": "Blocks known ad and tracker servers. Turn it off here if a site breaks.", "set.default": "Default browser", "set.defaultHint": "In Windows settings, pick Frost Browser as your web browser.", "set.makeDefault": "Make default", "set.language": "Language", "set.startup": "On startup", "set.startup.start": "Open the start page", "set.startup.home": "Open the home page", "set.startup.restore": "Continue where I left off",
     "set.homepage": "Home page", "set.homepageHint": "Leave empty to use Frost's start page.",
     "set.search": "Search", "set.engine": "Search engine",
     "set.look": "Appearance", "set.themes": "Themes", "set.newTheme": "Create a theme", "set.themeName": "Theme name", "set.base": "Base", "set.dark": "Dark", "set.light": "Light", "set.accent": "Accent color", "set.glass": "Glass effect", "set.addTheme": "Add theme",
@@ -749,6 +764,7 @@ function hydrateIcons(root = document) {
 
 /* ---------------- Yay (spring) motoru: Apple'in damping + response modeli ---------------- */
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const noMotion = () => reduceMotion.matches || document.body.classList.contains("no-motion");
 class Spring {
   constructor(value, { damping = 1, response = 0.35 } = {}, onUpdate = () => {}) {
     this.value = this.target = value; this.velocity = 0; this.onUpdate = onUpdate; this.configure({ damping, response });
@@ -758,7 +774,7 @@ class Spring {
     if (damping !== undefined || response !== undefined) this.configure({ damping: damping ?? 1, response: response ?? 0.35 });
     this.target = target;
     if (velocity !== undefined) this.velocity = velocity;
-    if (reduceMotion.matches) return this.set(target);
+    if (noMotion()) return this.set(target);
     Springs.add(this);
   }
   set(v) { this.value = this.target = v; this.velocity = 0; Springs.active.delete(this); this.onUpdate(v); }
@@ -802,7 +818,7 @@ async function call(cmd, args, { silent = false } = {}) {
 
 /* ---------------- Ayarlar ve temalar ---------------- */
 let settings = {};
-const DEFAULTS = { lang: "tr", searchEngine: "google", startup: "start", homepage: "", theme: "siyah", lightMode: false, sleepMinutes: 15, downloadDir: "", customThemes: [], sidebarW: 250, firstRunDone: false, adblock: true, proxy: "", proxyOn: false };
+const DEFAULTS = { lang: "tr", searchEngine: "google", startup: "start", homepage: "", theme: "siyah", lightMode: false, sleepMinutes: 15, downloadDir: "", customThemes: [], sidebarW: 250, firstRunDone: false, adblock: true, proxy: "", proxyOn: false, perfMode: "normal", clipboard: false, sessions: [] };
 const S = (k) => settings[k] ?? DEFAULTS[k];
 async function setSetting(key, value) {
   settings[key] = value;
@@ -838,7 +854,24 @@ function applyTheme(id = S("theme")) {
   } else { root.style.removeProperty("--accent"); root.style.removeProperty("--on-accent"); }
   appWindow.setTheme?.(base === "acik" ? "light" : "dark").catch?.(() => {});
 }
-function applyLightMode() { document.body.classList.toggle("light-mode", !!S("lightMode")); }
+/* Frost Performance modlari: hafifledikce once en az onemli ozellik kapanir */
+const MODES = {
+  normal: { off: [], sleep: null },
+  orta: { off: ["glass"], sleep: 15 },
+  dusuk: { off: ["glass", "motion", "clip", "peek"], sleep: 5 },
+  hizli: { off: ["glass", "motion", "clip"], sleep: 0 },
+};
+const mode = () => MODES[S("perfMode")] ?? MODES.normal;
+const feature = (name) => !mode().off.includes(name) && (name !== "clip" || !!S("clipboard"));
+function sleepMinutes() {
+  const m = mode().sleep, u = Number(S("sleepMinutes"));
+  if (m === null) return u;
+  return m === 0 ? 0 : u ? Math.min(u, m) : m;
+}
+function applyLightMode() {
+  document.body.classList.toggle("light-mode", !!S("lightMode") || !feature("glass"));
+  document.body.classList.toggle("no-motion", !feature("motion"));
+}
 
 /* ---------------- Calisma alanlari ve sekmeler ---------------- */
 const WORKSPACES = [{ key: "ws.game", icon: "game" }, { key: "ws.school", icon: "book" }, { key: "ws.project", icon: "folder" }];
@@ -849,7 +882,7 @@ const ws = () => workspaces[wsIndex];
 const activeTab = () => ws().tabs[ws().active];
 const allTabs = () => workspaces.flatMap((w) => w.tabs);
 const tabByLabel = (label) => allTabs().find((x) => x.label === label);
-const INTERNAL = ["settings", "history", "bookmarks", "downloads"];
+const INTERNAL = ["settings", "history", "bookmarks", "downloads", "performance"];
 let bookmarks = [];
 let downloads = [];
 let unseenDownloads = false;
@@ -1099,9 +1132,14 @@ function syncView() {
     document.body.classList.toggle("split-on", !!partner);
     if (!showWeb) { await invoke("tab_show", { label: null, bounds: viewportBounds() }).catch(() => {}); return; }
     const full = viewportBounds();
+    const extra = [];
+    if (peek) {
+      const pb = { x: full.x + full.width * 0.06, y: full.y + 10, width: full.width * 0.88, height: full.height - 20 };
+      if (await ensureCreated(peek.tab, pb)) extra.push([peek.tab.label, pb]);
+    }
     if (!partner) {
       if (!(await ensureCreated(tab, full))) return;
-      await invoke("tab_show", { label: tab.label, bounds: full }).catch(() => {});
+      await invoke("tab_show", { label: tab.label, bounds: full, extra }).catch(() => {});
       return;
     }
     const leftW = Math.round((full.width - GAP) * split.ratio);
@@ -1111,7 +1149,7 @@ function syncView() {
     const [ta, tb] = tab.id === split.a ? [tab, partner] : [partner, tab];
     if (!(await ensureCreated(ta, left)) || !(await ensureCreated(tb, right))) return;
     const [mine, other] = tab === ta ? [left, right] : [right, left];
-    await invoke("tab_show", { label: tab.label, bounds: mine, split: [partner.label, other] }).catch(() => {});
+    await invoke("tab_show", { label: tab.label, bounds: mine, extra: [[partner.label, other], ...extra] }).catch(() => {});
   });
   return syncChain;
 }
@@ -1125,6 +1163,115 @@ function openSplit(withTab) {
   syncView();
 }
 function closeSplit() { split = null; syncView(); }
+
+/* Frost Peek: baglantiyi sayfadan cikmadan onizle (Shift + tik) */
+let peek = null;
+function openPeek(url) {
+  if (!feature("peek")) return toast(t("peek.off"));
+  if (peek) closePeek(false);
+  peek = { tab: newTabObj({ url }) };
+  $("#peek-host").textContent = hostOf(url);
+  $("#peek-open").textContent = t("peek.open");
+  $("#peek-close").textContent = t("peek.close");
+  $("#peek-bar").hidden = false;
+  syncView();
+}
+function closePeek(sync = true) {
+  if (!peek) return;
+  if (peek.tab.created) invoke("tab_close", { label: peek.tab.label }).catch(() => {});
+  peek = null;
+  $("#peek-bar").hidden = true;
+  if (sync) syncView();
+}
+$("#peek-close").addEventListener("click", () => closePeek());
+$("#peek-open").addEventListener("click", () => { const url = peek?.tab.url; closePeek(); if (url) openTab({ url }); });
+
+/* Frost Capture */
+function capturePage() {
+  const tab = activeTab();
+  if (!tab || tab.kind !== "web" || !tab.created) return toast(t("capture.fail"), { error: true });
+  invoke("tab_capture", { label: tab.label }).catch(() => toast(t("capture.fail"), { error: true }));
+}
+listen("capture-done", ({ payload: p }) => p.ok
+  ? toast(t("capture.saved"), { action: () => invoke("open_path", { path: p.path }).catch(() => {}), actionLabel: t("capture.open") })
+  : toast(t("capture.fail"), { error: true }));
+
+/* Frost Clipboard: sadece bellekte, en fazla 30 kayit */
+let clips = [];
+function openClipboard() {
+  if (!feature("clip")) return toast(t("clip.off"));
+  openPalette("clip");
+}
+
+/* Frost Sessions */
+async function saveSession2() {
+  const tabs = ws().tabs.filter((x) => x.kind === "web" && !x.private && /^https?:/.test(x.url)).map((x) => ({ url: x.url, title: tabTitle(x) }));
+  if (!tabs.length) return;
+  const name = `${tabs[0].title}${tabs.length > 1 ? ` +${tabs.length - 1}` : ""} · ${new Date().toLocaleString(lang === "tr" ? "tr-TR" : "en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
+  await setSetting("sessions", [{ id: Date.now(), name, tabs }, ...S("sessions")].slice(0, 20));
+  toast(t("sess.saved"));
+}
+function openSession(sess) { sess.tabs.forEach((x, i) => openTab({ url: x.url, title: x.title }, { activateIt: i === 0 })); }
+
+/* Frost Performance: gercek olcum ve tuketimi azalt */
+let perfLast = null, perfBusy = false;
+const mb = (b) => `${Math.round(b / 1048576)} MB`;
+function sleepTab(tab) {
+  if (!tab.created) return;
+  tab.created = false; tab.loading = false;
+  invoke("tab_close", { label: tab.label }).catch(() => {});
+  tab.label = `tab-${Date.now().toString(36)}-${++uid}`;
+  if (ws().tabs.includes(tab)) renderTabRow(tab);
+}
+async function reduceUsage() {
+  if (perfBusy) return;
+  perfBusy = true; renderPage();
+  const before = await invoke("perf_memory").catch(() => null);
+  const cur = activeTab(), partner = splitPartner(cur);
+  for (const tab of allTabs()) if (tab !== cur && tab !== partner) sleepTab(tab);
+  await invoke("perf_suspend", { keep: [cur?.label, partner?.label, peek?.tab.label].filter(Boolean) }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 2500));
+  const after = await invoke("perf_memory").catch(() => null);
+  perfLast = before && after ? { before: before.bytes, after: after.bytes } : null;
+  perfBusy = false;
+  if (activeTab()?.kind === "performance") renderPage();
+}
+async function setMode(m) {
+  await setSetting("perfMode", m);
+  if (m === "hizli" && !S("adblock")) await setSetting("adblock", true);
+  applyLightMode();
+  if (activeTab()?.kind === "performance") renderPage();
+}
+let perfTimer = null;
+async function renderPerformance(tab) {
+  clearInterval(perfTimer);
+  const num = h("div", { class: "perf-num" }, "…"), sub = h("div", { class: "perf-sub" }, "");
+  const tick = async () => {
+    if (activeTab() !== tab) return clearInterval(perfTimer);
+    const m = await invoke("perf_memory").catch(() => null);
+    if (m && m.bytes) { num.textContent = mb(m.bytes); sub.textContent = t("perf.proc", m.processes); }
+  };
+  const modes = h("div", { class: "mode-grid" }, ...Object.keys(MODES).map((k) =>
+    h("button", { class: "mode-btn", "aria-pressed": String(S("perfMode") === k), onclick: () => setMode(k) },
+      h("div", {}, t("mode." + k)), h("div", { class: "sub" }, t("mode." + k + "D")))));
+  const offList = [...mode().off.map((f) => t("f." + f))];
+  if (mode().sleep !== null) offList.push(t("f.sleep", sleepMinutes()));
+  pageEl.replaceChildren(h("div", { class: "page-inner" },
+    h("h1", { class: "page-title" }, t("performance")),
+    h("div", { class: "group" },
+      h("div", { class: "row", style: "padding:18px 16px" },
+        h("div", { class: "grow" }, h("div", { class: "sub" }, t("perf.now")), num, sub),
+        h("button", { class: "btn primary", disabled: perfBusy, onclick: reduceUsage }, t(perfBusy ? "perf.reducing" : "perf.reduce"))),
+      perfLast ? h("div", { class: "row" }, h("div", { class: "grow sub" }, `${t("perf.before")}: ${mb(perfLast.before)}  ·  ${t("perf.after")}: ${mb(perfLast.after)}`)) : null),
+    h("p", { class: "group-note" }, `${t("perf.hint")} ${t("perf.reduceHint")}`),
+    h("div", { class: "group-title" }, t("perf.mode")),
+    h("div", { class: "group" }, modes),
+    h("div", { class: "group-title" }, t("perf.off")),
+    h("div", { class: "group" }, offList.length ? offList.map((x) => h("div", { class: "row" }, x)) : h("div", { class: "row" }, t("perf.allOn"))),
+  ));
+  tick();
+  perfTimer = setInterval(tick, 3000);
+}
 {
   const handle = $("#split-handle");
   handle.addEventListener("pointerdown", (e) => {
@@ -1254,6 +1401,7 @@ $("#zoom-chip").addEventListener("click", () => setZoom(1));
 $("#btn-star").addEventListener("click", toggleBookmark);
 $("#btn-menu").addEventListener("click", (e) => mainMenu(e.currentTarget));
 $("#new-tab").addEventListener("click", (e) => openPalette("new", e.currentTarget));
+$("#new-private").addEventListener("click", (e) => openPalette("private", e.currentTarget));
 $$("[data-open]").forEach((b) => b.addEventListener("click", () => {
   if (b.dataset.open === "downloads") { unseenDownloads = false; $("#downloads-btn .dot").hidden = true; }
   openInternal(b.dataset.open);
@@ -1283,7 +1431,7 @@ function renderPage() {
   pageEl.scrollTop = 0;
   if (!tab) return pageEl.replaceChildren();
   if (tab.error) return renderError(tab);
-  ({ start: renderStart, settings: renderSettings, history: renderHistory, bookmarks: renderBookmarks, downloads: renderDownloads }[tab.kind] ?? renderStart)(tab);
+  ({ start: renderStart, settings: renderSettings, history: renderHistory, bookmarks: renderBookmarks, downloads: renderDownloads, performance: renderPerformance }[tab.kind] ?? renderStart)(tab);
 }
 function renderError(tab) {
   pageEl.replaceChildren(h("div", { class: "page-inner" },
@@ -1486,6 +1634,19 @@ function renderSettings(tab) {
     h("div", { class: "row" }, h("div", { class: "grow" }, h("div", {}, t("set.default")), h("div", { class: "sub" }, t("set.defaultHint"))),
       h("button", { class: "btn primary", onclick: () => call("open_default_apps") }, t("set.makeDefault"))),
   );
+  const sessBox = h("div");
+  const drawSess = () => {
+    sessBox.replaceChildren(...(S("sessions").length ? S("sessions").map((x) => h("div", { class: "row" },
+      h("div", { class: "grow" }, h("div", {}, x.name), h("div", { class: "sub" }, t("sess.tabs", x.tabs.length))),
+      h("button", { class: "btn", onclick: () => openSession(x) }, t("peek.open")),
+      h("button", { class: "btn danger", onclick: async () => { await setSetting("sessions", S("sessions").filter((y) => y.id !== x.id)); drawSess(); } }, t("remove")))) : [h("div", { class: "row sub" }, t("sess.empty"))]));
+  };
+  drawSess();
+  section("sec-frost", t("set.frost"),
+    h("div", { class: "row link", onclick: () => openInternal("performance") }, h("div", { class: "grow" }, t("set.perfOpen")), h("span", { class: "sub" }, t("mode." + (S("perfMode") || "normal")))),
+    switchRow(t("set.clip"), t("set.clipHint"), S("clipboard"), async (on) => { await setSetting("clipboard", on); if (!on) clips = []; }),
+  );
+  inner.append(h("div", { class: "group-title" }, t("sessions")), h("div", { class: "group" }, sessBox));
   section("sec-adblock", t("set.adblock"),
     switchRow(t("set.adblock"), t("set.adblockHint"), S("adblock"), (on) => setSetting("adblock", on)),
   );
@@ -1599,7 +1760,7 @@ function openPalette(mode = "current", origin) {
   const r = (origin ?? $("#address")).getBoundingClientRect(), p = palette.getBoundingClientRect();
   palette.style.transformOrigin = `${r.left + r.width / 2 - p.left}px ${r.top + r.height / 2 - p.top}px`;
   palette.classList.add("open"); scrim.classList.add("open");
-  pInput.placeholder = t(mode === "new" ? "paletteNew" : mode === "private" ? "palettePrivate" : "paletteNavigate");
+  pInput.placeholder = t(mode === "clip" ? "clip.search" : mode === "new" ? "paletteNew" : mode === "private" ? "palettePrivate" : "paletteNavigate");
   const tab = activeTab();
   pInput.value = mode === "current" && tab?.kind === "web" ? tab.url : "";
   renderResults();
@@ -1621,6 +1782,15 @@ async function renderResults() {
   const match = (s) => (s ?? "").toLocaleLowerCase(lang).includes(q);
   const res = [];
   const mode = paletteMode;
+  if (mode === "clip") {
+    clips.filter((c) => !q || match(c)).forEach((c) => res.push({ group: t("clipboard"), label: c.replace(/\s+/g, " ").slice(0, 90), iconName: "copy", hint: "↵",
+      run: async () => { await navigator.clipboard.writeText(c).catch(() => {}); toast(t("clip.copied")); } }));
+    if (!res.length) res.push({ group: t("clipboard"), label: t("clip.empty"), iconName: "copy", hint: "", run: () => {} });
+    pResults = res; pSelected = 0; pList.replaceChildren(h("div", { class: "palette-group" }, t("clipboard")));
+    res.forEach((r, i) => pList.append(h("button", { class: "palette-item", onpointermove: () => highlight(i), onclick: () => runResult(i) }, h("span", { class: "favicon plain", html: icon(r.iconName) }), h("span", { class: "label" }, r.label), h("span", { class: "hint" }, r.hint))));
+    highlight(0);
+    return;
+  }
   if (raw && !(mode === "current" && raw === activeTab()?.url)) {
     const looksUrl = !/\s/.test(raw) && /\.[a-z]{2,}(?:[/:?#]|$)|^https?:\/\/|^localhost/i.test(raw);
     res.push({ group: t("suggestions"), label: looksUrl ? raw : t("searchFor", raw, ENGINES[S("searchEngine")]), iconName: looksUrl ? "globe" : "search", hint: looksUrl ? t("go") : "↵",
@@ -1633,6 +1803,15 @@ async function renderResults() {
     bookmarks.filter((b) => match(b.title) || match(b.url)).slice(0, 5).forEach((b) => res.push({ group: t("bookmarks"), label: b.title || b.url, url: b.url, hint: hostOf(b.url), run: () => navigate(b.url, { mode: mode === "current" ? "current" : "new", privateTab: mode === "private" }) }));
     const cmds = [["settings", "gear"], ["history", "clock"], ["bookmarks", "bookmark"], ["downloads", "download"]];
     cmds.filter(([k]) => match(t(k))).forEach(([k, ic]) => res.push({ group: t("commands"), label: t(k), iconName: ic, hint: "Frost", run: () => openInternal(k) }));
+    const tools = [
+      [t("performance"), "moon", () => openInternal("performance"), "perf ram bellek memory mod"],
+      [t("split.cmd"), "expand", () => openSplit(null), "split yan"],
+      [`${t("capture")}: ${t("capture.cmd")}`, "download", capturePage, "capture ekran görüntü screenshot"],
+      [t("clipboard"), "copy", openClipboard, "clipboard pano kopya"],
+      [`${t("sessions")}: ${t("sess.save")}`, "folder", saveSession2, "session oturum kaydet save"],
+    ];
+    tools.filter(([label, , , kw]) => match(label) || match(kw)).forEach(([label, ic, run]) => res.push({ group: t("commands"), label, iconName: ic, hint: "Frost", run }));
+    S("sessions").filter((x) => match(x.name) || match(t("sessions"))).slice(0, 6).forEach((x) => res.push({ group: t("commands"), label: `${t("sessions")}: ${x.name}`, iconName: "folder", hint: t("sess.tabs", x.tabs.length), run: () => openSession(x) }));
   }
   draw();
   if (q && mode !== "private") {
@@ -1705,7 +1884,7 @@ function showMenu(items, x, y) {
   menu.style.left = left + "px"; menu.style.top = top + "px";
   menu.style.transformOrigin = `${x - left}px ${y - top}px`;
   openMenuEl = menu;
-  if (!reduceMotion.matches) menu.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.2,.8,.2,1)" });
+  if (!noMotion()) menu.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.2,.8,.2,1)" });
   menu.querySelector("button")?.focus();
 }
 document.addEventListener("pointerdown", (e) => { if (openMenuEl && !openMenuEl.contains(e.target)) closeMenu(); }, true);
@@ -1768,8 +1947,10 @@ function runCommand(cmd) {
     case "nexttab": if (tabs.length) selectTab(tabs[(ws().active + 1) % tabs.length].id); return;
     case "prevtab": if (tabs.length) selectTab(tabs[(ws().active - 1 + tabs.length) % tabs.length].id); return;
     case "fullscreen": return toggleFullscreen();
+    case "capture": return capturePage();
+    case "clipboard": return openClipboard();
     case "split": return splitPartner(activeTab()) ? closeSplit() : openSplit(null);
-    case "escape": if (document.body.classList.contains("fullscreen")) toggleFullscreen(false); return;
+    case "escape": if (peek) return closePeek(); if (document.body.classList.contains("fullscreen")) toggleFullscreen(false); return;
     case "home": return goHome();
     case "reload": return tabAction("reload");
     default:
@@ -1785,6 +1966,8 @@ window.addEventListener("keydown", (e) => {
   else if (e.ctrlKey && e.shiftKey && k === "n") cmd = "private";
   else if (e.ctrlKey && e.shiftKey && k === "b") cmd = "bookmarks";
   else if (e.ctrlKey && e.shiftKey && k === "s") cmd = "split";
+  else if (e.ctrlKey && e.shiftKey && k === "e") cmd = "capture";
+  else if (e.ctrlKey && e.shiftKey && k === "v") cmd = "clipboard";
   else if (e.ctrlKey && k === "t") cmd = "newtab";
   else if (e.ctrlKey && k === "w") cmd = "close";
   else if (e.ctrlKey && (k === "l" || k === "k")) cmd = "address";
@@ -1820,6 +2003,12 @@ listen("tab-event", ({ payload: p }) => {
   updateTab(tab);
   saveSession();
 });
+listen("page-msg", ({ payload: p }) => {
+  if (p.kind === "peek") { if (activeTab()?.label === p.label) openPeek(p.value); return; }
+  if (p.kind === "clip" && feature("clip")) {
+    clips = [p.value, ...clips.filter((c) => c !== p.value)].slice(0, 30);
+  }
+});
 listen("open-tab", ({ payload: p }) => openTab({ url: p.url, private: p.private }));
 listen("page-command", ({ payload: p }) => runCommand(p.command));
 listen("frost-notice", ({ payload: p }) => toast(t(p.kind, p.detail), { error: p.kind === "blocked" }));
@@ -1851,16 +2040,13 @@ function saveSession() {
   }, 700);
 }
 setInterval(() => {
-  const minutes = Number(S("sleepMinutes"));
+  const minutes = sleepMinutes();
   if (!minutes) return;
   const limit = Date.now() - minutes * 60_000;
   const current = activeTab();
   for (const tab of allTabs()) {
     if (tab === current || tab === splitPartner(current) || !tab.created || tab.lastActive > limit) continue;
-    tab.created = false; tab.loading = false;
-    invoke("tab_close", { label: tab.label }).catch(() => {});
-    tab.label = `tab-${Date.now().toString(36)}-${++uid}`;
-    if (ws().tabs.includes(tab)) renderTabRow(tab);
+    sleepTab(tab);
   }
 }, 60_000);
 
@@ -1947,7 +2133,7 @@ async function finishWelcome() {
   await loadBookmarks();
   const el = $("#welcome");
   const done = () => { el.hidden = true; startBrowser(true); };
-  if (reduceMotion.matches) return done();
+  if (noMotion()) return done();
   el.animate([{ opacity: 1 }, { opacity: 0, filter: "blur(8px)" }], { duration: 320, easing: "ease-out" }).finished.then(done);
 }
 $$("#lang-switch button").forEach((b) => b.addEventListener("click", async () => {

@@ -13,9 +13,11 @@ Every tab runs real WebView2, so sites look and work the way they do in Edge and
 - Bookmarks, history, recently closed tabs and downloads, stored locally in SQLite
 - Private tabs (not saved to history, cookies dropped when the tab closes)
 - Idle tabs go to sleep and free their memory, hidden tabs run in WebView2's low-memory mode
-- Built-in ad and tracker blocker (can be turned off in settings)
+- Built-in ad and tracker blocker, including YouTube video ads (can be turned off in settings)
 - Frost Split: two tabs side by side with a draggable divider (Ctrl+Shift+S or the tab's right-click menu)
 - Real full screen for videos (YouTube and others)
+- Frost Performance: real memory use read from Windows, a Reduce usage button and four modes (Normal, Balanced, Low power, Fast browser)
+- Frost Peek (Shift+click a link), Frost Sessions, Frost Capture (Ctrl+Shift+E), Frost Clipboard (Ctrl+Shift+V, off by default, memory only)
 - Proxy support: route traffic through your own VPN or proxy service (HTTP or SOCKS5)
 - Import bookmarks and history from Chrome, Edge, Opera, Opera GX, Brave, Vivaldi and Firefox (passwords are never imported)
 - Themes: Black (default), Liquid Glass, Graphite, Sand, Forest, Rose, Light, and your own

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
 pub fn set_enabled(on: bool) { ENABLED.store(on, Ordering::Relaxed); }
+pub fn enabled() -> bool { ENABLED.load(Ordering::Relaxed) }
 
 /// Alfabetik sirali olmali (ikili arama).
 const DOMAINS: &[&str] = &[

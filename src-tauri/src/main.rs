@@ -64,9 +64,9 @@ async fn tab_action(caller: Webview, app: AppHandle, label: String, action: Stri
 }
 
 #[tauri::command]
-async fn tab_show(caller: Webview, app: AppHandle, label: Option<String>, bounds: Bounds, split: Option<(String, Bounds)>) -> R<()> {
+async fn tab_show(caller: Webview, app: AppHandle, label: Option<String>, bounds: Bounds, extra: Option<Vec<(String, Bounds)>>) -> R<()> {
     only_ui(&caller)?;
-    browser::show_only(&app, label.as_deref(), bounds, split)
+    browser::show_only(&app, label.as_deref(), bounds, extra.unwrap_or_default())
 }
 
 #[tauri::command]
@@ -292,6 +292,46 @@ fn startup_urls(caller: Webview) -> R<Vec<String>> {
     Ok(urls_from_args(&std::env::args().collect::<Vec<_>>()))
 }
 
+#[derive(serde::Serialize)]
+struct MemInfo { bytes: u64, processes: usize }
+
+/// Frost Performance: Windows'tan okunan gercek bellek kullanimi
+#[tauri::command]
+async fn perf_memory(caller: Webview) -> R<MemInfo> {
+    only_ui(&caller)?;
+    let (bytes, processes) = tauri::async_runtime::spawn_blocking(browser::memory).await.map_err(|e| e.to_string())?;
+    Ok(MemInfo { bytes, processes })
+}
+
+#[tauri::command]
+fn perf_suspend(caller: Webview, app: AppHandle, keep: Vec<String>) -> R<()> {
+    only_ui(&caller)?;
+    browser::suspend_hidden(&app, &keep);
+    Ok(())
+}
+
+/// Frost Capture: Resimler\Frost klasorune PNG
+#[tauri::command]
+fn tab_capture(caller: Webview, app: AppHandle, label: String) -> R<()> {
+    only_ui(&caller)?;
+    let dir = app.path().picture_dir().or_else(|_| app.path().download_dir()).map_err(|e| e.to_string())?.join("Frost");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("Frost-{}.png", db::now_ms()));
+    browser::capture(&app, &label, path)
+}
+
+#[tauri::command]
+fn open_path(caller: Webview, app: AppHandle, path: String) -> R<()> {
+    only_ui(&caller)?;
+    let p = std::path::PathBuf::from(&path);
+    let pics = app.path().picture_dir().ok();
+    let dls = app.path().download_dir().ok();
+    let allowed = p.extension().is_some_and(|e| e == "png")
+        && [pics, dls].into_iter().flatten().any(|d| p.starts_with(d.join("Frost")));
+    if !allowed { return Err("Bu dosya açılamaz".into()); }
+    app.opener().open_path(&path, None::<&str>).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn open_default_apps(caller: Webview, app: AppHandle) -> R<()> {
     only_ui(&caller)?;
@@ -331,10 +371,14 @@ fn main() {
                 database.setting_str("proxy").and_then(|s| browser::parse_proxy(&s))
             } else { None };
             let _ = browser::PROXY.set(proxy.clone());
+            if let Some(on) = database.setting("adblock").and_then(|v| v.as_bool()) { adblock::set_enabled(on); }
             app.manage(AppState { db: Mutex::new(database), private: Mutex::new(HashSet::new()) });
-            let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?;
+            let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
+                .additional_browser_args(browser::BROWSER_ARGS);
             if let Some(p) = proxy { main = main.proxy_url(p); }
-            main.build()?;
+            let main = main.build()?;
+            // Arayuz basit bir sayfa: WebView2'den onbelleklerini kucuk tutmasini iste (gorunurken de gecerli)
+            browser::low_memory_ui(main.as_ref());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -343,7 +387,7 @@ fn main() {
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
             downloads_list, download_open, clear_data, import_detect, import_run,
-            startup_urls, open_default_apps
+            startup_urls, open_default_apps, perf_memory, perf_suspend, tab_capture, open_path
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

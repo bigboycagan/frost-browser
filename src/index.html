@@ -375,7 +375,7 @@ body.split-drag .split-bar { transition: none; }
 /* ---------------- Bildirimler ---------------- */
 .toasts { position: fixed; z-index: 30; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 /* Sayfa acikken alt kisim WebView2'nin altinda kalir: bildirimler ust cubuga cikar */
-body.web-on .toasts { bottom: auto; top: calc((var(--toolbar-h) - 32px) / 2); left: auto; right: 12px; transform: none; flex-direction: column-reverse; align-items: flex-end; }
+body.web-on .toasts { bottom: auto; top: calc((var(--toolbar-h) - 32px) / 2); left: auto; right: 48px; transform: none; flex-direction: column-reverse; align-items: flex-end; }
 body.web-on .toasts .toast { max-width: 420px; }
 #drop-hint { pointer-events: none; }
 .toast {
@@ -402,6 +402,7 @@ body.tabs-top .toolbar .traffic { display: flex; }
 .strip-tab:hover { background: var(--fill-3); }
 .strip-tab.active { background: var(--fill-2); color: var(--label); }
 .strip-tab .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.strip-tab .x svg { width: 11px; height: 11px; }
 .strip-tab .x { width: 18px; height: 18px; border-radius: 5px; opacity: 0; display: grid; place-items: center; }
 .strip-tab:hover .x, .strip-tab.active .x { opacity: .7; }
 .strip-tab .x:hover { background: var(--fill); opacity: 1; }

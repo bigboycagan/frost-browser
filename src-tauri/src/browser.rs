@@ -77,7 +77,8 @@ struct Notice { kind: &'static str, detail: String }
 const SHORTCUT_SCRIPT: &str = r#"
 (() => {
   if (window.top !== window) return;
-  const send = (c) => { try { location.href = "https://frost.invalid/cmd/" + c; } catch (_) {} };
+  // Kisayollar mesajla gider (eskiden sahte adrese gezinmeydi: sayfada gezinme baslatmak yuklemeleri kesebiliyordu)
+  const send = (c) => { try { window.chrome.webview.postMessage(JSON.stringify({ frost: "cmd", c })); } catch (_) { try { location.href = "https://frost.invalid/cmd/" + c; } catch (_) {} } };
   addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
     let c = null;
@@ -100,6 +101,8 @@ const SHORTCUT_SCRIPT: &str = r#"
     else if (e.key === "F11") c = "fullscreen";
     else if (e.key === "Escape" && document.fullscreenElement == null) c = "escape";
     else if (e.altKey && k === "home") c = "home";
+    // Esc sitenin de isidir (pencere kapatma vb.): engellenmez, Frost sadece kendi acik cubugunu kapatir
+    if (c === "escape") { send(c); return; }
     if (c) { e.preventDefault(); e.stopPropagation(); send(c); }
   }, true);
   const post = (m) => { try { window.chrome.webview.postMessage(JSON.stringify(m)); } catch (_) {} };
@@ -209,6 +212,22 @@ fn notify(app: &AppHandle, kind: &'static str, detail: String) {
     let _ = app.emit_to("main", "frost-notice", Notice { kind, detail });
 }
 
+/// Sitenin actigi kucuk pencere (giris pencereleri). Arayuz komutlarina erisimi yoktur (yetki yalnizca "main").
+fn popup_window(app: &AppHandle, url: &Url, features: tauri::webview::NewWindowFeatures) -> Option<tauri::WebviewWindow> {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let label = format!("popup-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let b = tauri::WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url.clone()))
+        .title("Frost")
+        .inner_size(520.0, 640.0)
+        // Acan sekmenin WebView2 ortamini kullanir (ayni oturum, ayni proxy)
+        .window_features(features)
+        .on_navigation(|u| urls::is_tab_safe(u) || u.scheme() == "blob");
+    match b.build() {
+        Ok(w) => { crate::diag::log(&format!("{label} acilir-pencere {}", crate::diag::short(url.as_str()))); Some(w) }
+        Err(e) => { crate::diag::log(&format!("acilir-pencere hata {e}")); None }
+    }
+}
+
 fn is_private(app: &AppHandle, label: &str) -> bool {
     app.state::<AppState>().private.lock().map(|s| s.contains(label)).unwrap_or(true)
 }
@@ -298,11 +317,17 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
             }
             let _ = a3.emit_to("main", "tab-event", TabEvent { label: l3.clone(), kind: "title", url, title });
         })
-        .on_new_window(move |target, _features| {
+        .on_new_window(move |target, features| {
             crate::diag::log(&format!("{l4} yeni-pencere {}", crate::diag::short(target.as_str())));
-            // Yeni pencere istekleri (target=_blank, window.open) yeni sekmede acilir
-            if urls::is_tab_safe(&target) {
-                let private = is_private(&a4, &l4);
+            let private = is_private(&a4, &l4);
+            // Boyutu verilmis acilir pencereler (Google/Discord ile giris gibi) ya da bos acilip sonradan adres verilenler
+            // gercek bir kucuk pencerede acilir: site pencereyle konusabilmeli (window.opener), yoksa giris tamamlanmaz.
+            let wants_popup = features.size().is_some() || target.as_str() == "about:blank";
+            if wants_popup && !private && urls::is_tab_safe(&target) {
+                if let Some(window) = popup_window(&a4, &target, features) { return NewWindowResponse::Create { window }; }
+            }
+            // Diger yeni pencere istekleri (target=_blank, window.open) yeni sekmede acilir
+            if urls::is_tab_safe(&target) && target.as_str() != "about:blank" {
                 let _ = a4.emit_to("main", "open-tab", OpenTab { url: target.to_string(), private });
             }
             NewWindowResponse::Deny
@@ -423,6 +448,13 @@ pub mod win {
                         let origin = if args.Source(&mut src).is_ok() { crate::passwords::origin_of(&take_pwstr(src)) } else { None };
                         if let (Some(origin), Some(user), Some(pass)) = (origin, v["user"].as_str(), v["pass"].as_str()) {
                             crate::webext::offer_password(&app_m, &label_m, origin, user.to_string(), pass.to_string());
+                        }
+                        None
+                    }
+                    "cmd" => {
+                        if let Some(c) = v["c"].as_str().filter(|c| super::COMMANDS.contains(c)) {
+                            let _ = app_m.emit_to("main", "page-command", super::PageCommand { label: label_m.clone(), command: c.to_string() });
+                            if c != "escape" { if let Some(ui) = tauri::Manager::get_webview(&app_m, "main") { let _ = ui.set_focus(); } }
                         }
                         None
                     }

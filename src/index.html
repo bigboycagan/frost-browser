@@ -2586,6 +2586,19 @@ listen("tab-event", ({ payload: p }) => {
     tab.loading = false;
     if (p.url && p.url !== "about:blank") tab.url = p.url;
   }
+  else if (p.kind === "focus") {
+    // Split'te diger tarafa tiklaninca o taraf etkin olur (adres cubugu ona gecer)
+    if (tab !== activeTab() && splitPartner(activeTab()) === tab) selectTab(tab.id);
+    return;
+  }
+  else if (p.kind === "fullscreen-on" || p.kind === "fullscreen-off") {
+    // Site (or. YouTube) tam ekrana gecti: kenarlar ve kenar cubugu kalmasin, sekme tum ekrani kaplasin
+    const on = p.kind === "fullscreen-on";
+    if (tab !== activeTab()) return;
+    if (on && !document.body.classList.contains("fullscreen")) { tab.pageFs = true; document.body.classList.add("page-fs"); toggleFullscreen(true); }
+    else if (!on && tab.pageFs) { tab.pageFs = false; document.body.classList.remove("page-fs"); toggleFullscreen(false); }
+    return;
+  }
   updateTab(tab);
   saveSession();
 });

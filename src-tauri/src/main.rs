@@ -16,7 +16,6 @@ use db::Db;
 use std::collections::HashSet;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
-use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
@@ -120,11 +119,17 @@ fn settings_set(caller: Webview, state: State<'_, AppState>, key: String, value:
     db(&state)?.set_setting(&key, &value)
 }
 
+/// Windows'un dosya penceresi. tauri-plugin-dialog kullanilmaz: her siteye kendi alert/confirm'unu yerlestirip
+/// "emin misin?" sorularini sormadan onaylanmis gosteriyordu.
+fn file_dialog(app: &AppHandle) -> rfd::FileDialog {
+    let d = rfd::FileDialog::new();
+    match app.get_window("main") { Some(w) => d.set_parent(&w), None => d }
+}
+
 #[tauri::command]
 async fn pick_download_dir(caller: Webview, app: AppHandle) -> R<Option<String>> {
     only_ui(&caller)?;
-    let picked = app.dialog().file().blocking_pick_folder();
-    Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string()))
+    Ok(file_dialog(&app).pick_folder().map(|p| p.display().to_string()))
 }
 
 // ---------------- Yer imleri ----------------
@@ -371,13 +376,15 @@ async fn update_install(caller: Webview, app: AppHandle) -> R<()> {
 /// Uyutmadan once sekmenin durumu (ses, yarim video, form, kaydirma)
 #[tauri::command]
 async fn tab_state(caller: Webview, app: AppHandle, label: String) -> R<Option<serde_json::Value>> {
+    // Hata = durum bilinmiyor (sayfa cevap vermedi): arayuz bu sekmeyi uyutmaz
     only_ui(&caller)?;
     #[cfg(windows)]
     {
         let Some(wv) = app.get_webview(&label).filter(|_| label.starts_with("tab-")) else { return Ok(None) };
         let (tx, rx) = std::sync::mpsc::channel();
         webext::tab_state(&wv, tx);
-        return Ok(tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(1500)).ok().flatten()).await.ok().flatten());
+        return tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(1500)))
+            .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string());
     }
     #[cfg(not(windows))]
     { let _ = (app, label); Ok(None) }
@@ -472,7 +479,7 @@ fn open_path(caller: Webview, app: AppHandle, path: String) -> R<()> {
 #[tauri::command]
 async fn passwords_import(caller: Webview, app: AppHandle) -> R<Option<usize>> {
     only_ui(&caller)?;
-    let Some(path) = app.dialog().file().add_filter("CSV", &["csv"]).blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    let Some(path) = file_dialog(&app).add_filter("CSV", &["csv"]).pick_file() else { return Ok(None) };
     let bytes = std::fs::read(&path).map_err(|_| "Dosya okunamadı".to_string())?;
     let text = String::from_utf8_lossy(&bytes);
     let state = app.state::<AppState>();
@@ -608,7 +615,6 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_dialog::init())
         // Eklentinin sayfalara ekledigi tiklama betigi kapali: target=_blank linkleri onu yakalayip sessizce yutuyordu.
         // Yeni pencere istekleri on_new_window ile Frost sekmesinde acilir.
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
@@ -643,6 +649,8 @@ fn main() {
             browser::low_memory_ui(main.as_ref());
             Ok(())
         })
+        // Ana pencere kapaninca acik kalan giris pencereleri Frost'u arka planda yasatmasin
+        .on_window_event(|w, e| if w.label() == "main" && matches!(e, tauri::WindowEvent::Destroyed) { w.app_handle().exit(0); })
         .invoke_handler(tauri::generate_handler![
             tab_create, tab_navigate, resolve_input, tab_action, tab_show, tab_close, tab_zoom,
             settings_get, settings_set, pick_download_dir,

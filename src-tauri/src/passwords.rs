@@ -67,6 +67,12 @@ pub fn save(conn: &Connection, origin: &str, user: &str, pass: &str) -> Result<(
     ).map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Bu kullanici adi ve sifre zaten kayitli mi (tekrar sorulmasin)
+pub fn is_saved(conn: &Connection, origin: &str, user: &str, pass: &str) -> bool {
+    conn.query_row("SELECT secret FROM passwords WHERE origin=?1 AND username=?2", params![origin, user], |r| r.get::<_, Vec<u8>>(0))
+        .ok().and_then(|s| unprotect(&s).ok()).is_some_and(|p| p == pass.as_bytes())
+}
+
 pub fn count(conn: &Connection) -> usize {
     conn.query_row("SELECT COUNT(*) FROM passwords", [], |r| r.get::<_, i64>(0)).unwrap_or(0) as usize
 }
@@ -125,6 +131,12 @@ pub fn fill_script(user: &str, pass: &str) -> String {
   const fill = () => {{
     const pw = [...document.querySelectorAll('input[type="password"]')].find((x) => x.offsetParent !== null && !x.value);
     const form = pw ? (pw.form || document) : document;
+    // Sayfada sifre kutusu yoksa yalnizca acikca kullanici adi istenen kutu doldurulur (arama kutulari degil)
+    if (!pw) {{
+      const id = [...document.querySelectorAll('input[autocomplete~="username"], input[name="identifier"], input[name="loginfmt"]')].find((x) => x.offsetParent !== null && !x.value);
+      if (id && U) set(id, U);
+      return !!id;
+    }}
     const user = [...form.querySelectorAll('input[type="email"], input[type="text"], input[autocomplete="username"], input[name*="user" i], input[name*="mail" i], input[id*="user" i], input[id*="mail" i]')].find((x) => x.offsetParent !== null && !x.value);
     if (user && U) set(user, U);
     if (pw) {{ set(pw, P); return true; }}

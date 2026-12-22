@@ -93,7 +93,8 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
             let old: Vec<u64> = MENUS.with(|m| m.borrow().keys().copied().collect());
             for o in old { menu_select(o, -1); }
             MENUS.with(|m| { m.borrow_mut().insert(id, (args.clone(), deferral)); });
-            let js = format!("window.__frostMenu ? (window.__frostMenu({}, {id}), true) : false", serde_json::Value::Array(items));
+            let mut pt = windows::Win32::Foundation::POINT::default(); let _ = args.Location(&mut pt);
+            let js = format!("window.__frostMenu ? (window.__frostMenu({}, {id}, {}, {}), true) : false", serde_json::Value::Array(items), pt.x, pt.y);
             // Sayfada Frost betigi yoksa (yukleniyor, ozel sayfa) menu acilamaz: ertelemeyi hemen bitir
             let done = ExecuteScriptCompletedHandler::create(Box::new(move |err, res| {
                 if err.is_err() || res != "true" { menu_select(id, -1); }
@@ -156,12 +157,33 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
         let Some(args) = args else { return Ok(()) };
         let mut ok = windows::core::BOOL::default();
         args.IsSuccess(&mut ok)?;
-        { let mut st = COREWEBVIEW2_WEB_ERROR_STATUS::default(); let _ = args.WebErrorStatus(&mut st); crate::diag::log(&format!("{l} gezinme-bitti basarili={} durum={}", ok.as_bool(), st.0)); }
-        if ok.as_bool() { return Ok(()) }
+        let mut url = String::new();
+        if let Some(s) = &sender { let mut p = PWSTR::null(); if s.Source(&mut p).is_ok() { url = take_pwstr(p); } }
+        let tell = |kind: &str| { let _ = a.emit_to("main", "tab-event", serde_json::json!({ "label": l, "kind": kind, "url": url, "title": "" })); };
+        if ok.as_bool() { tell("ok"); return Ok(()) }
         let mut st = COREWEBVIEW2_WEB_ERROR_STATUS::default();
         args.WebErrorStatus(&mut st)?;
+        // Sunucu cevap verdiyse (404, 403 dogrulama sayfasi...) sitenin kendi sayfasi gosterilir, Frost'unki degil
+        if let Ok(a2) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+            let mut code = 0i32;
+            if a2.HttpStatusCode(&mut code).is_ok() && code >= 400 {
+                tell("ok");
+                // Govdesi bos hata cevabi bembeyaz sayfa birakir: Frost aciklasin
+                if let Some(core) = &sender {
+                    let (a, l, url) = (a.clone(), l.clone(), url.clone());
+                    let done = ExecuteScriptCompletedHandler::create(Box::new(move |err, res| {
+                        if err.is_ok() && res == "true" { let _ = a.emit_to("main", "net-error", NetError { label: l.clone(), kind: "server", url: url.clone() }); }
+                        Ok(())
+                    }));
+                    let _ = core.ExecuteScript(&HSTRING::from("!document.body || (!document.body.children.length && !document.body.textContent.trim())"), &done);
+                }
+                return Ok(());
+            }
+        }
+        if !matches!(st.0, 0 | 9 | 14) { crate::diag::log(&format!("sayfa acilamadi: hata {}", st.0)); }
         let kind = match st.0 {
-            14 => return Ok(()), // iptal (Frost'un kendi kisayol yonlendirmeleri, durdurma)
+            // bilinmeyen / yarida kesildi (indirmeye donen linkler) / iptal: acik sayfa yerinde kalir
+            0 | 9 | 14 => { tell("stopped"); return Ok(()) }
             1..=5 => "cert",
             7 => "timeout",
             11 => "offline",
@@ -169,23 +191,50 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
             17 | 18 => "auth",
             _ => "refused",
         };
-        let mut url = String::new();
-        if let Some(s) = sender { let mut p = PWSTR::null(); if s.Source(&mut p).is_ok() { url = take_pwstr(p); } }
         let _ = a.emit_to("main", "net-error", NetError { label: l.clone(), kind, url });
         Ok(())
     }));
     let _ = core.add_NavigationCompleted(&nav, &mut token);
-    // Tanilama: WebView2'nin gercekte baslattigi ve bitirdigi gezinmeler
-    let lstart = label.clone();
-    let start = webview2_com::NavigationStartingEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2NavigationStartingEventArgs>| {
-        if let Some(args) = args {
-            let mut p = PWSTR::null(); let _ = args.Uri(&mut p);
-            let mut user = windows::core::BOOL::default(); let _ = args.IsUserInitiated(&mut user);
-            crate::diag::log(&format!("{lstart} gezinme-basladi kullanici={} {}", user.as_bool(), crate::diag::short(&take_pwstr(p))));
+    // Sayfa ici gecisler (YouTube gibi tek sayfa siteler): adres, geri/ileri durumu ve site ikonu arayuze bildirilir
+    let ev = |kind: &'static str| {
+        let (a, l) = (app.clone(), label.clone());
+        move |url: String, title: String| { let _ = a.emit_to("main", "tab-event", serde_json::json!({ "label": l, "kind": kind, "url": url, "title": title })); }
+    };
+    let (send, ah, lh) = (ev("source"), app.clone(), label.clone());
+    let src = webview2_com::SourceChangedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, args: Option<ICoreWebView2SourceChangedEventArgs>| {
+        let Some(core) = sender else { return Ok(()) };
+        let mut p = PWSTR::null(); core.Source(&mut p)?;
+        let url = take_pwstr(p);
+        let mut newdoc = windows::core::BOOL::default();
+        if let Some(args) = args { let _ = args.IsNewDocument(&mut newdoc); }
+        let private = ah.state::<AppState>().private.lock().map(|s| s.contains(&lh)).unwrap_or(true);
+        if !newdoc.as_bool() && !private && url.starts_with("http") && !url.contains('#') && !url.contains("/maps/") {
+            if let Ok(d) = ah.state::<AppState>().db.lock() { let _ = d.history_add(&url, ""); }
         }
+        send(url, String::new());
         Ok(())
     }));
-    let _ = core.add_NavigationStarting(&start, &mut token);
+    let _ = core.add_SourceChanged(&src, &mut token);
+    let send = ev("nav");
+    let hist = webview2_com::HistoryChangedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, _| {
+        let Some(core) = sender else { return Ok(()) };
+        let (mut b, mut f) = (windows::core::BOOL::default(), windows::core::BOOL::default());
+        let _ = core.CanGoBack(&mut b); let _ = core.CanGoForward(&mut f);
+        send(String::new(), format!("{}{}", b.as_bool() as u8, f.as_bool() as u8));
+        Ok(())
+    }));
+    let _ = core.add_HistoryChanged(&hist, &mut token);
+    if let Ok(c15) = core.cast::<ICoreWebView2_15>() {
+        let send = ev("icon");
+        let fav = webview2_com::FaviconChangedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, _| {
+            if let Some(c) = sender.and_then(|c| c.cast::<ICoreWebView2_15>().ok()) {
+                let mut p = PWSTR::null();
+                if c.FaviconUri(&mut p).is_ok() { send(take_pwstr(p), String::new()); }
+            }
+            Ok(())
+        }));
+        let _ = c15.add_FaviconChanged(&fav, &mut token);
+    }
     let (a, l) = (app.clone(), label.clone());
     let crash = ProcessFailedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2ProcessFailedEventArgs>| {
         let Some(args) = args else { return Ok(()) };
@@ -373,8 +422,7 @@ pub fn auth_answer(app: &AppHandle, id: u64, ok: bool, user: String, pass: Strin
 /// Sayfada giris yapildi: sifreyi bekletir, arayuze sadece site ve kullanici adini sorar
 pub fn offer_password(app: &AppHandle, label: &str, origin: String, user: String, pass: String) {
     let known = app.state::<AppState>().db.lock().ok()
-        .and_then(|d| crate::passwords::lookup(d.conn(), &origin))
-        .is_some_and(|(u, p)| u == user && p == pass);
+        .is_some_and(|d| crate::passwords::is_saved(d.conn(), &origin, &user, &pass));
     if known || pass.is_empty() || pass.len() > 500 || user.len() > 300 { return; }
     let id = next_id();
     let host = url::Url::parse(&origin).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
@@ -438,8 +486,9 @@ pub fn tab_state(wv: &tauri::Webview, tx: std::sync::mpsc::Sender<Option<serde_j
         let audio = audio.as_bool();
         let js = r#"(() => { try {
   const ms = [...document.querySelectorAll("video,audio")];
-  const playing = ms.some((m) => !m.paused && !m.ended);
-  const part = ms.find((m) => m.currentTime > 1 && !m.ended && (m.duration || 0) > 5);
+  const bg = (m) => m.muted && m.loop; // sessiz donen arka plan videosu
+  const playing = ms.some((m) => !m.paused && !m.ended && !bg(m));
+  const part = ms.find((m) => !bg(m) && m.currentTime > 1 && !m.ended && (m.duration || 0) > 5);
   const skip = /^(hidden|password|checkbox|radio|search|submit|button|range|color|file)$/i;
   const form = [...document.querySelectorAll("input,textarea")].some((i) => !skip.test(i.type || "") && i.value && i.value !== i.defaultValue)
     || [...document.querySelectorAll("[contenteditable='true'],[contenteditable='']")].some((e) => e.isContentEditable && e.textContent.trim().length > 20);

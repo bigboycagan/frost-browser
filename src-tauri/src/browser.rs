@@ -101,14 +101,24 @@ const SHORTCUT_SCRIPT: &str = r#"
     else if (e.key === "F11") c = "fullscreen";
     else if (e.key === "Escape" && document.fullscreenElement == null) c = "escape";
     else if (e.altKey && k === "home") c = "home";
+    else if (e.ctrlKey && !e.altKey && (k === "+" || k === "=")) c = "zoomin";
+    else if (e.ctrlKey && !e.altKey && k === "-") c = "zoomout";
+    else if (e.ctrlKey && !e.altKey && k === "0") c = "zoomreset";
     // Esc sitenin de isidir (pencere kapatma vb.): engellenmez, Frost sadece kendi acik cubugunu kapatir
     if (c === "escape") { send(c); return; }
     if (c) { e.preventDefault(); e.stopPropagation(); send(c); }
   }, true);
+  // Ctrl + tekerlek: dinleyici yalnizca Ctrl basiliyken takilir, normal kaydirma yavaslamaz
+  let wheelOn = false, wheelAt = 0;
+  const onWheel = (e) => { if (!e.ctrlKey) return offWheel(); e.preventDefault(); if (e.timeStamp - wheelAt < 90 || !e.deltaY) return; wheelAt = e.timeStamp; send(e.deltaY < 0 ? "zoomin" : "zoomout"); };
+  const offWheel = () => { if (wheelOn) { wheelOn = false; removeEventListener("wheel", onWheel, true); } };
+  addEventListener("keydown", (e) => { if (e.key === "Control" && !wheelOn) { wheelOn = true; addEventListener("wheel", onWheel, { capture: true, passive: false }); } }, true);
+  addEventListener("keyup", (e) => { if (e.key === "Control") offWheel(); }, true);
+  addEventListener("blur", offWheel);
   const post = (m) => { try { window.chrome.webview.postMessage(JSON.stringify(m)); } catch (_) {} };
   // Frost gorunumunde sag tik menusu ve link adres balonu (Edge'inkiler yerine). Sayfanin stilinden etkilenmesin diye gizli kok (shadow) icinde.
-  let mx = 0, my = 0;
-  addEventListener("contextmenu", (e) => { mx = e.clientX; my = e.clientY; }, true);
+  let mx = 0, my = 0, mt = -1e9;
+  addEventListener("contextmenu", (e) => { mx = e.clientX; my = e.clientY; mt = performance.now(); }, true);
   const css = ":host{all:initial}.m{position:fixed;z-index:2147483647;min-width:200px;max-width:320px;padding:5px;border-radius:10px;background:rgba(28,28,30,.97);border:1px solid rgba(255,255,255,.08);box-shadow:0 12px 40px rgba(0,0,0,.45);font:13px/1.2 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;color:rgba(255,255,255,.92)}.i{display:flex;justify-content:space-between;gap:16px;width:100%;padding:7px 10px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;text-align:left;cursor:default}.i:hover:not([disabled]){background:rgba(255,255,255,.1)}.i[disabled]{opacity:.38}.k{opacity:.45;font-size:12px}.s{height:1px;margin:4px 6px;background:rgba(255,255,255,.1)}.b{position:fixed;left:6px;bottom:6px;z-index:2147483647;max-width:60vw;padding:4px 9px;border-radius:7px;background:rgba(28,28,30,.94);color:rgba(255,255,255,.85);font:12px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}";
   let root = null;
   const ensure = () => {
@@ -121,7 +131,9 @@ const SHORTCUT_SCRIPT: &str = r#"
   };
   let menuEl = null, menuId = 0;
   const closeMenu = (cmd) => { if (!menuEl) return; menuEl.remove(); menuEl = null; post({ frost: "ctx", id: menuId, cmd }); };
-  Object.defineProperty(window, "__frostMenu", { configurable: false, value: (items, id) => {
+  Object.defineProperty(window, "__frostMenu", { configurable: false, value: (items, id, px, py) => {
+    // Cerceve (iframe) icindeki sag tik ust sayfaya ulasmaz: konumu WebView2'den al
+    if (performance.now() - mt > 1000 && px >= 0) { mx = px / devicePixelRatio; my = py / devicePixelRatio; }
     if (menuEl) closeMenu(-1);
     const r = ensure(); menuId = id;
     const m = document.createElement("div"); m.className = "m";
@@ -148,16 +160,9 @@ const SHORTCUT_SCRIPT: &str = r#"
     const a = e.target.closest && e.target.closest("a[href]");
     if (!a || !/^(https?|mailto):/.test(a.href)) { if (bubble) bubble.style.display = "none"; return; }
     if (!bubble || !bubble.isConnected) { bubble = document.createElement("div"); bubble.className = "b"; ensure().appendChild(bubble); }
-    bubble.textContent = decodeURI(a.href).slice(0, 300); bubble.style.display = "block";
+    let shown = a.href; try { shown = decodeURI(shown); } catch (_) {}
+    bubble.textContent = shown.slice(0, 300); bubble.style.display = "block";
   }, true);
-  // Tanilama: link tiklamasi sayfaya ulasti mi, site engelledi mi (sadece kayit, hicbir seyi degistirmez)
-  const dbg = (ev, e) => {
-    const a = e.target && e.target.closest && e.target.closest("a[href]");
-    if (!a) return;
-    setTimeout(() => post({ frost: "dbg", ev, href: a.href, prevented: e.defaultPrevented, target: a.target || "" }), 0);
-  };
-  addEventListener("pointerdown", (e) => { if (e.button === 0) dbg("basildi", e); }, true);
-  addEventListener("click", (e) => dbg("tiklandi", e));
   // Sifre kaydetme: giris formu gonderilince Frost sorar (Edge balonu yerine)
   const offer = (form) => {
     const pw = [...form.querySelectorAll('input[type="password"]')].find((x) => x.value);
@@ -199,7 +204,7 @@ const EXTRAS_SCRIPT: &str = r#"
 const COMMANDS: &[&str] = &[
     "reopen", "private", "bookmarks", "newtab", "close", "address", "bookmark", "history",
     "downloads", "prevtab", "nexttab", "fullscreen", "escape", "home",
-    "split", "capture", "clipboard", "find", "print", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "split", "capture", "clipboard", "find", "print", "zoomin", "zoomout", "zoomreset", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 fn valid_label(label: &str) -> Result<(), String> {
@@ -223,7 +228,7 @@ fn popup_window(app: &AppHandle, url: &Url, features: tauri::webview::NewWindowF
         .window_features(features)
         .on_navigation(|u| urls::is_tab_safe(u) || u.scheme() == "blob");
     match b.build() {
-        Ok(w) => { crate::diag::log(&format!("{label} acilir-pencere {}", crate::diag::short(url.as_str()))); Some(w) }
+        Ok(w) => Some(w),
         Err(e) => { crate::diag::log(&format!("acilir-pencere hata {e}")); None }
     }
 }
@@ -273,7 +278,6 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
         // Dosya surukle-birak sayfanin kendisine gitsin (yukleme alanlari calissin)
         .disable_drag_drop_handler()
         .on_navigation(move |target| {
-            crate::diag::log(&format!("{l1} gezinme-izni {}", crate::diag::short(target.as_str())));
             if target.host_str() == Some("frost.invalid") {
                 let cmd = target.path().trim_start_matches("/cmd/");
                 if COMMANDS.contains(&cmd) {
@@ -318,7 +322,6 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
             let _ = a3.emit_to("main", "tab-event", TabEvent { label: l3.clone(), kind: "title", url, title });
         })
         .on_new_window(move |target, features| {
-            crate::diag::log(&format!("{l4} yeni-pencere {}", crate::diag::short(target.as_str())));
             let private = is_private(&a4, &l4);
             // Boyutu verilmis acilir pencereler (Google/Discord ile giris gibi) ya da bos acilip sonradan adres verilenler
             // gercek bir kucuk pencerede acilir: site pencereyle konusabilmeli (window.opener), yoksa giris tamamlanmaz.
@@ -454,13 +457,8 @@ pub mod win {
                     "cmd" => {
                         if let Some(c) = v["c"].as_str().filter(|c| super::COMMANDS.contains(c)) {
                             let _ = app_m.emit_to("main", "page-command", super::PageCommand { label: label_m.clone(), command: c.to_string() });
-                            if c != "escape" { if let Some(ui) = tauri::Manager::get_webview(&app_m, "main") { let _ = ui.set_focus(); } }
+                            if matches!(c, "newtab" | "private" | "address" | "find" | "clipboard" | "history" | "bookmarks" | "downloads") { if let Some(ui) = tauri::Manager::get_webview(&app_m, "main") { let _ = ui.set_focus(); } }
                         }
-                        None
-                    }
-                    "dbg" => {
-                        crate::diag::log(&format!("{label_m} sayfa {} {} engellendi={} hedef={}", v["ev"].as_str().unwrap_or("?"),
-                            crate::diag::short(v["href"].as_str().unwrap_or("")), v["prevented"].as_bool().unwrap_or(false), v["target"].as_str().unwrap_or("")));
                         None
                     }
                     "ctx" => {

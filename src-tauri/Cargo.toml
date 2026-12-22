@@ -1,6 +1,6 @@
 [package]
 name = "frost"
-version = "0.5.4"
+version = "0.6.0"
 description = "Frost Browser"
 authors = ["bigboycagan"]
 license = "MPL-2.0"
@@ -12,7 +12,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # "unstable": bir pencerede birden fazla WebView2 (her sekme kendi WebView2'si)
 tauri = { version = "2", features = ["unstable"] }
-tauri-plugin-dialog = "2"
+rfd = { version = "0.18", default-features = false }
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"

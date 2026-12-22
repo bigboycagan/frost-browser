@@ -28,8 +28,9 @@ Every tab runs real WebView2, so sites look and work the way they do in Edge and
 - Frost-styled right-click menu and link preview instead of the built-in ones
 - Links that open in a new tab (target=_blank) open as Frost tabs
 - Automatic updates: Frost checks GitHub Releases on startup and installs a new version in one click (signed update files)
+- Internet speed test in the Ctrl+K panel (runs against Cloudflare, only when you start it)
 - Turkish and English interface
-- No telemetry: nothing leaves your computer
+- No telemetry: your browsing data stays on your computer
 
 ## Download
 

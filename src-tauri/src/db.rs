@@ -58,6 +58,8 @@ impl Db {
         // Uygulama kapanirken yarim kalan indirmeler basarisiz sayilir
         conn.execute("UPDATE downloads SET status='failed' WHERE status='progress'", []).map_err(e)?;
         crate::passwords::init(&conn)?;
+        // Frost kapanirken yarim kalan indirmeler sonsuza dek "indiriliyor" gorunmesin
+        conn.execute("UPDATE downloads SET status='failed' WHERE status='progress'", []).map_err(e)?;
         Ok(Self { conn })
     }
 

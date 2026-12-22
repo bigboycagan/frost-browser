@@ -35,7 +35,6 @@ Every tab runs real WebView2, so sites look and work the way they do in Edge and
 - Hide this element: right-click anything on a page and it stays hidden next time
 - Copied links lose their tracking parameters (utm_…, fbclid, gclid and similar)
 - Screen time per site, stored only on your computer, never for private tabs
-- Blocked sites (experimental, off by default): encrypted DNS and a split first packet, for Frost only. It is not a VPN and does not hide your IP address
 - Internet speed test in the Ctrl+K panel (runs against Cloudflare, only when you start it)
 - Turkish and English interface
 - No telemetry: Frost collects nothing about you, history and settings stay on your computer
@@ -61,7 +60,6 @@ npm run build    # installer in src-tauri/target/release/bundle/nsis/
 | `src-tauri/src/db.rs` | SQLite storage |
 | `src-tauri/src/webext.rs` | Permissions, dialogs, right-click menu and other WebView2 features |
 | `src-tauri/src/game.rs` | Automatic game mode (reads the program path and window size only) |
-| `src-tauri/src/unblock.rs` | Local helper behind the Blocked sites setting |
 | `src-tauri/src/import.rs` | Importing from other browsers |
 | `src-tauri/src/urls.rs` | Address bar parsing and URL safety checks |
 | `scripts/sign-windows.ps1` | Authenticode signing and verification |

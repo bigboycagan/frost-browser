@@ -90,6 +90,9 @@ async fn tab_zoom(caller: Webview, app: AppHandle, label: String, factor: f64) -
 
 // ---------------- Ayarlar ----------------
 
+/// "Engelli siteler" yardimcisi denenene kadar kapali: ayari da gorunmez
+const UNBLOCK: bool = false;
+
 #[tauri::command]
 fn settings_get(caller: Webview, state: State<'_, AppState>) -> R<serde_json::Map<String, serde_json::Value>> {
     only_ui(&caller)?;
@@ -772,7 +775,7 @@ fn main() {
             // Proxy (ayarlarda girilen adres) acilista okunur; tum WebView2'ler ayni ayarla baslamali
             let proxy = if database.setting("proxyOn").and_then(|v| v.as_bool()).unwrap_or(false) {
                 database.setting_str("proxy").and_then(|s| browser::parse_proxy(&s))
-            } else if database.setting("unblock").and_then(|v| v.as_bool()).unwrap_or(false) {
+            } else if UNBLOCK && database.setting("unblock").and_then(|v| v.as_bool()).unwrap_or(false) {
                 match unblock::start() {
                     Ok(port) => browser::parse_proxy(&format!("http://127.0.0.1:{port}")),
                     Err(e) => { diag::log(&format!("engelli siteler yardimcisi baslamadi: {e}")); None }

@@ -2370,9 +2370,6 @@ function renderSettings(tab) {
   section("sec-adblock", t("set.adblock"),
     switchRow(t("set.adblock"), t("set.adblockHint"), S("adblock"), (on) => setSetting("adblock", on)),
   );
-  section("sec-unblock", t("set.unblock"),
-    switchRow(t("set.unblockOn"), t("set.unblockHint"), S("unblock"), async (on) => { await setSetting("unblock", on); toast(t("set.restart")); }),
-  );
   const proxyIn = h("input", { class: "text-input", style: "width:260px", placeholder: "socks5://127.0.0.1:1080", value: S("proxy"), "aria-label": t("set.proxy") });
   section("sec-proxy", t("set.proxy"),
     switchRow(t("set.proxyOn"), t("set.proxyHint"), S("proxyOn"), async (on) => { await setSetting("proxyOn", on); toast(t("set.saved")); }),

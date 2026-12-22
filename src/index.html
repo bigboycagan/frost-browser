@@ -2641,6 +2641,8 @@ function untranslated(url) {
   try {
     const u = new URL(url);
     if (u.hostname === "translate.google.com") return /^https?:/.test(u.searchParams.get("u") ?? "") ? u.searchParams.get("u") : null;
+    // Google ceviri yerine robot dogrulamasi gosterdiyse de geri donulebilsin
+    if (/(^|\.)google\.[a-z.]+$/.test(u.hostname) && u.pathname.startsWith("/sorry/")) return untranslated(u.searchParams.get("continue") ?? "");
     if (!u.hostname.endsWith(".translate.goog")) return null;
     const http = u.searchParams.get("_x_tr_sch") === "http";
     const host = u.hostname.slice(0, -".translate.goog".length).replace(/--/g, "\u0000").replace(/-/g, ".").replace(/\u0000/g, "-");

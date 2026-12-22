@@ -1,6 +1,7 @@
 // Release modunda arkada konsol penceresi acilmasin
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod unblock;
 mod adblock;
 mod browser;
 mod db;
@@ -407,6 +408,43 @@ async fn tab_snapshot(caller: Webview, app: AppHandle, label: String) -> R<tauri
     { let _ = (app, label); Err("Yalnızca Windows".into()) }
 }
 
+/// Sayfada betik calistirir ve sonucunu metin olarak dondurur. "gesture": site bunu kullanici tiklamasi sayar (kucuk video penceresi sart kosar)
+async fn page_eval(app: &AppHandle, label: &str, js: String, gesture: bool) -> R<String> {
+    let wv = app.get_webview(label).filter(|_| label.starts_with("tab-")).ok_or("Sekme bulunamadı")?;
+    #[cfg(windows)]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        webext::evaluate(&wv, js, gesture, tx);
+        return tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(6)))
+            .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string());
+    }
+    #[cfg(not(windows))]
+    { let _ = (wv, js, gesture); Err("Yalnızca Windows".into()) }
+}
+
+/// Videoyu her seyin ustunde duran kucuk pencereye alir ya da geri koyar: "on" | "off" | "none"
+#[tauri::command]
+async fn tab_pip(caller: Webview, app: AppHandle, label: String) -> R<String> {
+    only_ui(&caller)?;
+    page_eval(&app, &label, r#"(async () => {
+  if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return "off"; }
+  const area = (v) => { const r = v.getBoundingClientRect(); return r.width * r.height; };
+  const v = [...document.querySelectorAll("video")].filter((v) => v.readyState > 0 && v.videoWidth).sort((a, b) => (!b.paused - !a.paused) || area(b) - area(a))[0];
+  if (!v) return "none";
+  v.disablePictureInPicture = false; v.removeAttribute("disablepictureinpicture");
+  await v.requestPictureInPicture();
+  return "on";
+})().catch(() => "none")"#.into(), true).await
+}
+
+/// Okuma modu: sayfanin ustunde sade metin gorunumu acar ya da kapatir: "on" | "off" | "none"
+#[tauri::command]
+async fn tab_reader(caller: Webview, app: AppHandle, label: String, opts: serde_json::Value) -> R<String> {
+    only_ui(&caller)?;
+    let js = format!("(() => {{ {}\nreturn ({})({opts}); }})()", include_str!("readability.js"), include_str!("reader.js").trim());
+    page_eval(&app, &label, js, false).await
+}
+
 /// Uyanan sekme kaldigi yere kaydirilir
 #[tauri::command]
 fn tab_scroll(caller: Webview, app: AppHandle, label: String, y: f64) -> R<()> {
@@ -651,6 +689,11 @@ fn main() {
             // Proxy (ayarlarda girilen adres) acilista okunur; tum WebView2'ler ayni ayarla baslamali
             let proxy = if database.setting("proxyOn").and_then(|v| v.as_bool()).unwrap_or(false) {
                 database.setting_str("proxy").and_then(|s| browser::parse_proxy(&s))
+            } else if database.setting("unblock").and_then(|v| v.as_bool()).unwrap_or(false) {
+                match unblock::start() {
+                    Ok(port) => browser::parse_proxy(&format!("http://127.0.0.1:{port}")),
+                    Err(e) => { diag::log(&format!("engelli siteler yardimcisi baslamadi: {e}")); None }
+                }
             } else { None };
             let _ = browser::PROXY.set(proxy.clone());
             if let Some(on) = database.setting("adblock").and_then(|v| v.as_bool()) { adblock::set_enabled(on); }
@@ -674,7 +717,7 @@ fn main() {
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
             downloads_list, download_open, clear_data, import_detect, import_run,
-            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, diag_open, tab_state, tab_snapshot, tab_scroll, tab_memory, tab_capture, open_path
+            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, diag_open, tab_state, tab_pip, tab_reader, tab_snapshot, tab_scroll, tab_memory, tab_capture, open_path
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

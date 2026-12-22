@@ -224,6 +224,16 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
         Ok(())
     }));
     let _ = core.add_HistoryChanged(&hist, &mut token);
+    if let Ok(c8) = core.cast::<ICoreWebView2_8>() {
+        let send = ev("audio");
+        let on = webview2_com::IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, _| {
+            let mut b = windows::core::BOOL::default();
+            if let Some(c) = sender.and_then(|c| c.cast::<ICoreWebView2_8>().ok()) { let _ = c.IsDocumentPlayingAudio(&mut b); }
+            send(String::new(), if b.as_bool() { "1" } else { "0" }.into());
+            Ok(())
+        }));
+        let _ = c8.add_IsDocumentPlayingAudioChanged(&on, &mut token);
+    }
     if let Ok(c15) = core.cast::<ICoreWebView2_15>() {
         let send = ev("icon");
         let fav = webview2_com::FaviconChangedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, _| {
@@ -478,6 +488,20 @@ pub fn menu_select(id: u64, cmd: i32) {
     });
 }
 
+/// Betigi calistirir, metin sonucunu gonderir (metin degilse "none")
+pub fn evaluate(wv: &tauri::Webview, js: String, gesture: bool, tx: std::sync::mpsc::Sender<String>) {
+    let args = serde_json::json!({ "expression": js, "userGesture": gesture, "awaitPromise": true, "returnByValue": true }).to_string();
+    let _ = wv.with_webview(move |pw| unsafe {
+        let Ok(core) = pw.controller().CoreWebView2() else { return };
+        let done = webview2_com::CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, res| {
+            let v: serde_json::Value = serde_json::from_str(&res).unwrap_or_default();
+            let _ = tx.send(v["result"]["value"].as_str().unwrap_or("none").to_string());
+            Ok(())
+        }));
+        let _ = core.CallDevToolsProtocolMethod(&HSTRING::from("Runtime.evaluate"), &HSTRING::from(args), &done);
+    });
+}
+
 /// Sekmenin durumu (uyutmadan once): ses caliyor mu, yarim kalmis video, doldurulmus form, kaydirma ve video zamani
 pub fn tab_state(wv: &tauri::Webview, tx: std::sync::mpsc::Sender<Option<serde_json::Value>>) {
     let r = wv.with_webview(move |pw| unsafe {
@@ -488,7 +512,7 @@ pub fn tab_state(wv: &tauri::Webview, tx: std::sync::mpsc::Sender<Option<serde_j
         let js = r#"(() => { try {
   const ms = [...document.querySelectorAll("video,audio")];
   const bg = (m) => m.muted && m.loop; // sessiz donen arka plan videosu
-  const playing = ms.some((m) => !m.paused && !m.ended && !bg(m));
+  const playing = !!document.pictureInPictureElement || ms.some((m) => !m.paused && !m.ended && !bg(m));
   const part = ms.find((m) => !bg(m) && m.currentTime > 1 && !m.ended && (m.duration || 0) > 5);
   const skip = /^(hidden|password|checkbox|radio|search|submit|button|range|color|file)$/i;
   const form = [...document.querySelectorAll("input,textarea")].some((i) => !skip.test(i.type || "") && i.value && i.value !== i.defaultValue)

@@ -78,6 +78,7 @@ button, input, select { font: inherit; color: inherit; letter-spacing: inherit; 
 button { background: none; border: 0; cursor: default; }
 input, select { user-select: text; }
 svg { display: block; flex-shrink: 0; }
+* { scrollbar-width: thin; scrollbar-color: var(--fill) transparent; }
 ::selection { background: var(--accent); color: var(--on-accent); }
 :focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent); }
 [hidden] { display: none !important; }
@@ -133,7 +134,8 @@ body.inactive .traffic button { background: var(--fill); }
   font-size: 12px; font-weight: 500; color: var(--label-2);
   display: flex; align-items: center; justify-content: center; gap: 6px;
 }
-.segment.active { color: var(--label); }
+.segment { transition: color 160ms; }
+.segment:hover, .segment.active { color: var(--label); }
 .segment svg { width: 13px; height: 13px; }
 
 .section-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 4px 10px; }
@@ -150,6 +152,8 @@ body.inactive .traffic button { background: var(--fill); }
   padding: 0 4px 0 10px; border-radius: 7px;
   will-change: transform;
 }
+.tab { transition: background-color 120ms; }
+.tab:not([aria-selected="true"]):hover { background: var(--fill-3); }
 .tab.sleeping .tab-title { color: var(--label-2); }
 .tab.dragging { z-index: 5; background: var(--tile-hover); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35), 0 0 0 0.5px var(--edge); }
 .favicon {
@@ -176,7 +180,11 @@ body.inactive .traffic button { background: var(--fill); }
 
 .resize-handle { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; z-index: 3; }
 
+/* Daralirken icerik ezilmez, kenardan kirpilir */
+.sidebar > :not(.resize-handle) { min-width: 180px; }
+
 /* ---------------- Icerik ---------------- */
+@property --strip-h { syntax: "<length>"; inherits: false; initial-value: 0px; }
 .content {
   flex: 1; min-width: 0; position: relative; overflow: hidden;
   background: var(--surface);
@@ -189,8 +197,6 @@ body.inactive .traffic button { background: var(--fill); }
   display: grid; grid-template-columns: 1fr minmax(240px, 600px) 1fr; align-items: center; gap: 12px;
   padding: 0 10px;
   background: var(--toolbar);
-  -webkit-backdrop-filter: blur(30px) saturate(180%);
-  backdrop-filter: blur(30px) saturate(180%);
   box-shadow: 0 0.5px 0 var(--edge);
 }
 [data-glass="1"] .toolbar { box-shadow: inset 0 0.5px 0 rgba(255,255,255,.14), 0 0.5px 0 rgba(0,0,0,.3); }
@@ -203,6 +209,7 @@ body.inactive .traffic button { background: var(--fill); }
   border-radius: 9px; background: var(--fill-2);
   padding: 0 4px 0 12px;
 }
+.address { transition: background-color 140ms; }
 .address:hover { background: var(--fill); }
 .address-main { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; }
 .address .placeholder { color: var(--label-3); }
@@ -219,13 +226,15 @@ body.inactive .traffic button { background: var(--fill); }
 .progress::before {
   content: ""; position: absolute; top: 0; bottom: 0; left: -40%; width: 40%;
   background: var(--accent); border-radius: 2px;
-  animation: progress 1.1s ease-in-out infinite;
 }
-@keyframes progress { to { left: 100%; } }
+.progress.on::before { animation: progress 1.1s ease-in-out infinite; }
+@keyframes progress { to { transform: translateX(350%); } }
 
 .downloads-btn { position: relative; }
 .downloads-btn .dot { position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
+.snap { position: absolute; inset: 0; pointer-events: none; }
+.snap img { position: absolute; display: block; }
 .viewport { position: absolute; inset: calc(var(--toolbar-h) + var(--strip-h, 0px)) 0 0 0; }
 .split-handle { position: fixed; width: 12px; margin-left: -6px; cursor: col-resize; z-index: 5; display: none; touch-action: none; }
 .split-handle::after { content: ""; position: absolute; left: 5px; top: 50%; height: 36px; margin-top: -18px; width: 2px; border-radius: 2px; background: var(--label); opacity: .28; transition: opacity 160ms, height 200ms cubic-bezier(.2,.8,.2,1), margin-top 200ms cubic-bezier(.2,.8,.2,1); }
@@ -259,6 +268,8 @@ body.split-drag .split-bar { transition: none; }
 .fav span:last-child { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .fav .favicon { width: 64px; height: 64px; border-radius: 15px; font: 500 26px/1 var(--font-display); background: var(--tile); box-shadow: inset 0 0.5px 0 var(--edge); }
 .fav .favicon img { width: 32px; height: 32px; }
+.fav, .fav .favicon, .card, .start-search { transition: background-color 140ms, color 140ms, transform 140ms ease-out; }
+.card:active { transform: scale(.985); }
 .fav:hover { color: var(--label); }
 .fav:hover .favicon { background: var(--tile-hover); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
@@ -275,6 +286,7 @@ body.split-drag .split-bar { transition: none; }
 .page-title { font: 700 28px/1.15 var(--font-display); letter-spacing: -0.02em; margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .search-field { width: 100%; height: 34px; border-radius: 9px; border: 0; background: var(--fill-2); padding: 0 12px; outline: none; margin-bottom: 18px; }
 .search-field:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+.group, .card { box-shadow: inset 0 0 0 0.5px var(--edge); }
 .group { background: var(--tile); border-radius: 12px; overflow: hidden; margin-bottom: 26px; }
 .group-title { font-size: 13px; font-weight: 600; color: var(--label-2); margin: 0 4px 8px; }
 .group-note { font-size: 12px; color: var(--label-3); margin: -18px 4px 26px; line-height: 1.45; }
@@ -283,8 +295,10 @@ body.split-drag .split-bar { transition: none; }
 .row .grow { flex: 1; min-width: 0; }
 .row .sub { font-size: 12px; color: var(--label-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .row .time { font-size: 12px; color: var(--label-3); font-variant-numeric: tabular-nums; }
+.row.link { transition: background-color 120ms; }
 .row.link:hover { background: var(--fill-3); }
-.row .actions { display: flex; gap: 2px; opacity: 0; }
+.row.link:active { background: var(--fill-2); }
+.row .actions { display: flex; gap: 2px; opacity: 0; transition: opacity 120ms; }
 .row:hover .actions, .row:focus-within .actions { opacity: 1; }
 .day { font-size: 12px; font-weight: 600; color: var(--label-3); margin: 18px 4px 8px; }
 .select, .text-input {
@@ -293,7 +307,9 @@ body.split-drag .split-bar { transition: none; }
 .text-input { width: 260px; }
 .select option { background: var(--surface); color: var(--label); }
 .btn { height: 28px; padding: 0 12px; border-radius: 7px; background: var(--fill-2); font-weight: 500; white-space: nowrap; }
+.btn { transition: background-color 140ms, filter 140ms, transform 120ms ease-out; }
 .btn:hover { background: var(--fill); }
+.btn:active { transform: scale(.97); }
 .btn.primary { background: var(--accent); color: var(--on-accent); }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.danger { color: var(--danger); }
@@ -333,15 +349,13 @@ body.split-drag .split-bar { transition: none; }
 .palette {
   position: fixed; z-index: 11; top: 14%; left: 50%;
   width: min(680px, 86vw); margin-left: calc(min(680px, 86vw) / -2);
-  border-radius: 22px; background: var(--menu);
-  -webkit-backdrop-filter: blur(50px) saturate(180%);
-  backdrop-filter: blur(50px) saturate(180%);
+  border-radius: 22px; background: linear-gradient(var(--menu), var(--menu)), var(--bg);
   box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.5), 0 24px 70px rgba(0, 0, 0, 0.5);
   overflow: hidden; opacity: 0; pointer-events: none;
 }
 .palette.open, .scrim.open { pointer-events: auto; }
 .palette-input-row { display: flex; align-items: center; gap: 14px; padding: 0 22px; height: 62px; }
-.palette-input-row > svg { width: 21px; height: 21px; color: var(--label-2); }
+.palette-input-row svg { width: 21px; height: 21px; color: var(--label-2); }
 .palette input { flex: 1; background: none; border: 0; outline: none; box-shadow: none; font: 400 21px/1 var(--font-display); letter-spacing: -0.02em; min-width: 0; }
 .palette input::placeholder { color: var(--label-3); }
 .palette-list { max-height: 380px; overflow-y: auto; padding: 4px 8px 8px; box-shadow: 0 -0.5px 0 var(--separator); }
@@ -350,6 +364,7 @@ body.split-drag .split-bar { transition: none; }
 .palette-item { display: flex; align-items: center; gap: 12px; width: 100%; height: 40px; padding: 0 12px; border-radius: 9px; text-align: left; font-size: 14px; }
 .palette-item .favicon { width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
 .palette-item .label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.palette-item.selected .favicon.plain { color: inherit; }
 .palette-item.selected { background: var(--accent); color: var(--on-accent); }
 .palette-item .hint { font-size: 12.5px; color: var(--label-2); max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .palette-item.selected .hint { color: inherit; opacity: .7; }
@@ -357,15 +372,14 @@ body.split-drag .split-bar { transition: none; }
 /* ---------------- Menuler ---------------- */
 .menu {
   position: fixed; z-index: 20; min-width: 220px; padding: 5px;
-  border-radius: 10px; background: var(--menu);
-  -webkit-backdrop-filter: blur(40px) saturate(180%);
-  backdrop-filter: blur(40px) saturate(180%);
+  border-radius: 10px; background: linear-gradient(var(--menu), var(--menu)), var(--bg);
   box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.45), 0 12px 36px rgba(0, 0, 0, 0.4);
   transform-origin: top left;
 }
 .menu button { display: flex; align-items: center; gap: 10px; width: 100%; height: 28px; padding: 0 10px; border-radius: 6px; text-align: left; }
 .menu button:hover, .menu button:focus-visible { background: var(--accent); color: var(--on-accent); box-shadow: none; }
-.menu button .kbd { margin-left: auto; font-size: 11.5px; opacity: .55; }
+.menu { outline: 0; }
+.menu button .kbd { margin-left: auto; padding-left: 24px; font-size: 11.5px; opacity: .55; }
 .menu hr { border: 0; height: 0.5px; background: var(--separator); margin: 5px 8px; }
 .menu .zoom-row { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 10px; height: 30px; }
 .menu .zoom-row span { flex: 1; }
@@ -380,24 +394,28 @@ body.web-on .toasts .toast { max-width: 420px; }
 #drop-hint { pointer-events: none; }
 .toast {
   pointer-events: auto; max-width: 520px; padding: 10px 14px; border-radius: 12px;
-  background: var(--menu); -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px);
+  background: linear-gradient(var(--menu), var(--menu)), var(--bg);
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.35);
   display: flex; align-items: center; gap: 12px;
 }
 .toast.error { box-shadow: inset 3px 0 0 var(--danger), 0 0 0 0.5px rgba(0,0,0,.4), 0 10px 30px rgba(0,0,0,.35); }
 .toast button { color: var(--accent); font-weight: 600; }
 
+/* Bulaniklik yalnizca cam temada: diger temalarda yuzeyler zaten opak, gorunmeyen blur her karede ekran kartini yorar */
+[data-glass="1"] :is(.palette, .menu, .toast) { background: var(--menu); }
+[data-glass="1"] :is(.palette, .menu, .toast) { backdrop-filter: blur(24px) saturate(180%); }
+
 /* ---------------- Tam ekran ---------------- */
 body.fullscreen .sidebar, body.fullscreen .toolbar, body.fullscreen .tabstrip { display: none; }
 /* Sekmeler ustte: kenar cubugu kapanir, sekmeler araç çubuğunun altinda yatay dizilir */
 .sidebar { overflow: hidden; }
-body.tabs-top .sidebar { padding: 0; }
 .toolbar .traffic { display: none; margin-right: 8px; }
 body.tabs-top .toolbar .traffic { display: flex; }
 .tabstrip { position: absolute; z-index: 3; left: 0; right: 0; top: var(--toolbar-h); height: var(--strip-h, 0px); overflow: hidden;
   display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--toolbar); box-shadow: 0 0.5px 0 var(--edge); }
 .tabstrip-tabs { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .strip-tab.dragging { position: relative; z-index: 2; background: var(--fill-2, rgba(255,255,255,.12)); transition: none; }
+.strip-tabs-drag .strip-tab:not(.dragging) { transition: transform 200ms cubic-bezier(.2,.8,.2,1); }
 .strip-tab { flex: 0 1 180px; min-width: 70px; height: 26px; display: flex; align-items: center; gap: 7px; padding: 0 4px 0 9px; border-radius: 7px; color: var(--label-2); font-size: 12px; }
 .strip-tab:hover { background: var(--fill-3); }
 .strip-tab.active { background: var(--fill-2); color: var(--label); }
@@ -434,13 +452,21 @@ body.fullscreen .content { margin: 0; border-radius: 0; }
   flex: 1; position: relative; overflow: hidden; border-radius: 14px;
   display: grid; place-items: center;
   /* Frost tonlari: kar beyazi, buzlu gri, soguk adacayi. Saf mavi degil. */
-  background:
-    radial-gradient(120% 90% at 0% 0%, #f4f6f5 0%, rgba(244, 246, 245, 0) 55%),
-    radial-gradient(90% 80% at 100% 30%, #6f8c8a 0%, rgba(111, 140, 138, 0) 60%),
-    radial-gradient(80% 70% at 70% 100%, #8ea39b 0%, rgba(142, 163, 155, 0) 65%),
-    radial-gradient(70% 60% at 15% 100%, #dfe5e1 0%, rgba(223, 229, 225, 0) 60%),
-    linear-gradient(135deg, #c9d4d1, #8aa19d);
+  background: linear-gradient(135deg, #b3c1bd, #7f9792);
 }
+/* Yavasca kayan iki isik katmani: yalnizca transform oynar, resim bir kez cizilir */
+.welcome-light { position: absolute; inset: -22%; pointer-events: none; will-change: transform; }
+.welcome-light.a {
+  background: radial-gradient(48% 46% at 22% 20%, #eef2f0 0%, rgba(238, 242, 240, 0) 100%), radial-gradient(42% 44% at 26% 86%, #cfd8d4 0%, rgba(207, 216, 212, 0) 100%);
+  animation: light-a 17s cubic-bezier(.45,0,.55,1) infinite alternate;
+}
+.welcome-light.b {
+  background: radial-gradient(46% 54% at 80% 36%, #54706d 0%, rgba(84, 112, 109, 0) 100%), radial-gradient(40% 40% at 62% 88%, #7d958d 0%, rgba(125, 149, 141, 0) 100%);
+  animation: light-b 23s cubic-bezier(.45,0,.55,1) infinite alternate;
+}
+@keyframes light-a { from { transform: translate(-7%, -7%); } to { transform: translate(11%, 8%) rotate(7deg); } }
+@keyframes light-b { from { transform: translate(6%, -6%); } to { transform: translate(-12%, 9%) rotate(-8deg); } }
+body.inactive .welcome-light { animation-play-state: paused; }
 /* Referanstaki ince doku: hafif nokta deseni ve gren */
 .welcome-panel::before {
   content: ""; position: absolute; inset: 0; pointer-events: none;
@@ -448,12 +474,9 @@ body.fullscreen .content { margin: 0; border-radius: 0; }
   background-size: 5px 5px;
 }
 .welcome-panel { contain: strict; }
-.welcome-panel::after {
-  display: none;
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-.welcome-step { position: relative; z-index: 1; width: min(980px, 92%); text-align: center; display: flex; flex-direction: column; align-items: center; }
+.welcome-mark { width: 64px; height: 64px; margin-bottom: 26px; color: #fff; }
+.welcome-mark svg { width: 100%; height: 100%; }
+.welcome-step { grid-area: 1 / 1; position: relative; z-index: 1; width: min(980px, 92%); text-align: center; display: flex; flex-direction: column; align-items: center; }
 .welcome-title {
   font: 800 clamp(38px, 5.4vw, 74px)/1.04 var(--font-display);
   letter-spacing: -0.035em;
@@ -463,7 +486,7 @@ body.fullscreen .content { margin: 0; border-radius: 0; }
 }
 .welcome-sub { margin-top: 16px; font-size: 17px; color: rgba(255, 255, 255, 0.92); text-shadow: 0 1px 12px rgba(40, 60, 58, 0.3); max-width: 520px; text-wrap: balance; }
 .welcome-next {
-  margin-top: 40px; width: 110px; height: 48px; border-radius: 6px;
+  margin-top: 40px; width: 110px; height: 48px; border-radius: 12px;
   background: #23312f; color: #fff;
   display: grid; place-items: center;
   box-shadow: 0 6px 20px rgba(20, 35, 33, 0.3);
@@ -473,6 +496,7 @@ body.fullscreen .content { margin: 0; border-radius: 0; }
 .welcome-next:active { transform: scale(0.96); }
 .welcome-next svg { width: 20px; height: 20px; }
 .welcome-next.text { width: auto; padding: 0 22px; font-weight: 600; font-size: 14px; }
+.welcome-actions .welcome-next { margin-top: 0; }
 .welcome-actions { display: flex; gap: 12px; align-items: center; margin-top: 32px; }
 .welcome-skip { color: rgba(255, 255, 255, 0.9); font-weight: 600; padding: 0 12px; height: 48px; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: rgba(255,255,255,.5); }
 .welcome-card {
@@ -482,6 +506,8 @@ body.fullscreen .content { margin: 0; border-radius: 0; }
   box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.25);
 }
 .welcome-option { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 9px; color: #fff; text-align: left; }
+.welcome-option { transition: background-color 120ms; }
+.welcome-option .radio { transition: box-shadow 180ms; }
 .welcome-option:hover { background: rgba(255, 255, 255, 0.08); }
 .welcome-option .grow { flex: 1; }
 .welcome-option .sub { font-size: 12px; color: rgba(255, 255, 255, 0.7); }
@@ -495,8 +521,6 @@ body.fullscreen .content { margin: 0; border-radius: 0; }
 .welcome-dots span { width: 6px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.45); transition: width 300ms, background-color 300ms; }
 .welcome-dots span.on { width: 18px; background: #fff; }
 .welcome-foot { text-align: center; font-size: 12px; color: rgba(255, 255, 255, 0.45); padding-top: 14px; }
-.welcome-step.enter { animation: step-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-@keyframes step-in { from { opacity: 0; transform: translateY(10px); } }
 
 /* Hafif mod ve erisilebilirlik */
 body.light-mode * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
@@ -533,7 +557,7 @@ body.light-mode .welcome-panel::after, body.light-mode .welcome-panel::before { 
 }
 @media (prefers-reduced-motion: reduce) {
   .pressable:active, .welcome-next:active { transform: none; }
-  .welcome-step.enter { animation: none; }
+  .welcome-light { animation: none; }
   .progress::before, .dl-progress::before { animation-duration: 3s; }
 }
 </style>
@@ -607,7 +631,7 @@ body.light-mode .welcome-panel::after, body.light-mode .welcome-panel::before { 
       <button class="icon-btn pressable" id="strip-new" data-i18n-title="newTabKbd" data-icon="plus"></button>
       <button class="icon-btn pressable" id="strip-side" data-i18n-title="tabsSide" data-icon="sidebar"></button>
     </div>
-    <div class="viewport" id="viewport"></div>
+    <div class="viewport" id="viewport"><div class="snap" id="snap" aria-hidden="true"></div></div>
     <div class="split-handle" id="split-handle"></div>
     <div class="split-bar" id="split-bar"></div>
     <div class="peek-bar find-bar" id="find-bar" hidden><input id="find-input" type="search"><button class="btn" id="find-prev">↑</button><button class="btn" id="find-next">↓</button><button class="btn" id="find-close">✕</button></div>
@@ -634,7 +658,10 @@ body.light-mode .welcome-panel::after, body.light-mode .welcome-panel::before { 
       <button class="max" data-win="max" data-i18n-title="win.max"><svg viewBox="0 0 8 8"><path d="M1.5 3.8V1.5h2.3zM6.5 4.2v2.3H4.2z" fill="currentColor"/></svg></button>
     </div>
   </div>
-  <div class="welcome-panel" id="welcome-panel"></div>
+  <div class="welcome-panel" id="welcome-panel">
+    <div class="welcome-light a"></div><div class="welcome-light b"></div>
+    <div class="welcome-dots" id="welcome-dots" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+  </div>
   <div class="welcome-foot" data-i18n="welcome.foot"></div>
 </div>
 
@@ -831,6 +858,8 @@ class Spring {
   to(target, { velocity, damping, response } = {}) {
     if (damping !== undefined || response !== undefined) this.configure({ damping: damping ?? 1, response: response ?? 0.35 });
     this.target = target;
+    // Gozle gorulmeyen kuyruk icin bos yere kare cizme
+    this.eps = Math.min(0.1, Math.max(0.0005, Math.abs(target - this.value) * 0.002));
     if (velocity !== undefined) this.velocity = velocity;
     if (noMotion()) return this.set(target);
     Springs.add(this);
@@ -839,17 +868,20 @@ class Spring {
   step(dt) {
     this.velocity += (-this.stiffness * (this.value - this.target) - this.friction * this.velocity) * dt;
     this.value += this.velocity * dt;
-    if (Math.abs(this.velocity) < 0.01 && Math.abs(this.value - this.target) < 0.01) { this.value = this.target; this.velocity = 0; Springs.active.delete(this); }
-    this.onUpdate(this.value);
+    if (Math.abs(this.velocity) < this.eps * 20 && Math.abs(this.value - this.target) < this.eps) { this.value = this.target; this.velocity = 0; Springs.active.delete(this); }
   }
 }
 const Springs = {
   active: new Set(), last: 0, running: false,
-  add(s) { this.active.add(s); if (!this.running) { this.running = true; this.last = performance.now(); requestAnimationFrame(this.tick); } },
+  add(s) { this.active.add(s); if (!this.running) { this.running = true; this.last = 0; requestAnimationFrame(this.tick); } },
   tick: (now) => {
-    const dt = Math.min((now - Springs.last) / 1000, 1 / 30); Springs.last = now;
+    const dt = Springs.last ? Math.min(Math.max(0, now - Springs.last) / 1000, 1 / 15) : 1 / 60; Springs.last = now;
     const steps = Math.max(1, Math.ceil(dt * 240));
-    for (const s of [...Springs.active]) for (let i = 0; i < steps && Springs.active.has(s); i++) s.step(dt / steps);
+    // Hesap cok adimli, ekrana yazma karede bir kez
+    for (const s of [...Springs.active]) {
+      for (let i = 0; i < steps && Springs.active.has(s); i++) s.step(dt / steps);
+      s.onUpdate(s.value);
+    }
     if (Springs.active.size) requestAnimationFrame(Springs.tick); else Springs.running = false;
   },
 };
@@ -862,12 +894,19 @@ function velocityTracker() {
 }
 const rubberband = (o, d, c = 0.55) => (o * d * c) / (d + c * Math.abs(o));
 
+const EASE = "cubic-bezier(.2,.8,.2,1)";
+const animate = (el, frames, duration = 180) => noMotion() ? null : el.animate(frames, { duration, easing: EASE });
+
 /* ---------------- Bildirimler ---------------- */
 function toast(text, { error = false, action, actionLabel, timeout = 4200 } = {}) {
   const el = h("div", { class: "toast" + (error ? " error" : ""), role: error ? "alert" : "status" }, h("span", {}, text));
   if (action) el.append(h("button", { onclick: () => { action(); el.remove(); } }, actionLabel));
   $("#toasts").append(el);
-  setTimeout(() => el.remove(), timeout);
+  animate(el, [{ opacity: 0, transform: "translateY(6px) scale(.98)" }, { opacity: 1, transform: "none" }], 220);
+  setTimeout(() => {
+    const out = animate(el, [{ opacity: 1 }, { opacity: 0 }], 160);
+    if (out) out.onfinish = () => el.remove(); else el.remove();
+  }, timeout);
 }
 async function call(cmd, args, { silent = false } = {}) {
   try { return await invoke(cmd, args); }
@@ -1028,10 +1067,16 @@ function paintView(v) {
   v.el.style.opacity = o;
   v.el.style.transform = `translateY(${v.y.value}px) scale(${0.96 + 0.04 * o})`;
 }
+const tabSig = (tab) => [lang, tab.kind, tab.loading ? 1 : 0, tab.private ? 1 : 0, tabTitle(tab), tab.icon ?? "", hostOf(tab.url)].join("\u0001");
 function renderTabRow(tab) {
   const v = views.get(tab.id); if (!v) return;
   const el = v.el;
   el.classList.toggle("sleeping", tab.kind === "web" && !tab.created && tab !== activeTab());
+  el.title = tab.kind === "web" ? `${tabTitle(tab)}\n${tab.url}` : tabTitle(tab);
+  // Gorunen bir sey degismediyse satiri yeniden kurma: ikon titremesin, donen simge basa sarmasin
+  const sig = tabSig(tab);
+  if (v.sig === sig) return;
+  v.sig = sig;
   el.replaceChildren(...[
     tabIcon(tab),
     h("span", { class: "tab-title" }, tabTitle(tab)),
@@ -1039,7 +1084,6 @@ function renderTabRow(tab) {
     h("button", { class: "tab-close", title: t("closeTab"), "aria-label": t("closeTab"), html: icon("close"),
       onpointerdown: (e) => e.stopPropagation(), onclick: () => closeTab(tab.id) }),
   ].filter(Boolean));
-  el.title = tab.kind === "web" ? `${tabTitle(tab)}\n${tab.url}` : tabTitle(tab);
 }
 function makeTabView(tab) {
   const el = h("div", { class: "tab", role: "tab" });
@@ -1144,28 +1188,42 @@ function startStripPress(e, tab, el) {
   let dragging = false, toSplit = false;
   el.setPointerCapture(e.pointerId);
   const box = $("#strip-tabs");
+  const els = [...box.querySelectorAll(".strip-tab")], from = els.indexOf(el);
+  const slots = els.map((x) => ({ x: x.offsetLeft, w: x.offsetWidth }));
+  let to = from, dx = 0;
+  // Diger sekmeler suruklenene yer acar
+  const place = (target) => {
+    if (target === to) return;
+    to = target;
+    const step = slots[from].w + 4;
+    els.forEach((x, i) => { if (x !== el) x.style.transform = i > from && i <= to ? `translateX(${-step}px)` : i < from && i >= to ? `translateX(${step}px)` : ""; });
+  };
   const move = (ev) => {
     if (!dragging && Math.abs(ev.clientX - startX) < 6 && Math.abs(ev.clientY - startY) < 6) return;
-    if (!dragging) { dragging = true; el.classList.add("dragging"); }
+    if (!dragging) { dragging = stripDrag = true; el.classList.add("dragging"); box.classList.add("strip-tabs-drag"); }
     toSplit = overPage(ev) && canDropSplit(tab, before);
     dropHint(toSplit);
-    el.style.transform = toSplit ? "" : `translateX(${ev.clientX - startX}px)`;
+    dx = toSplit ? 0 : ev.clientX - startX;
+    el.style.transform = dx ? `translateX(${dx}px)` : "";
+    const mid = slots[from].x + slots[from].w / 2 + dx;
+    place(toSplit ? from : slots.reduce((n, r, i) => n + (i < from && mid < r.x + r.w / 2 ? -1 : i > from && mid > r.x + r.w / 2 ? 1 : 0), from));
   };
-  const up = (ev) => {
+  const up = () => {
     el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
     if (!dragging) return;
+    stripDrag = false;
     el.dataset.dragged = "1"; setTimeout(() => { delete el.dataset.dragged; }, 0);
-    el.classList.remove("dragging"); el.style.transform = ""; dropHint(false);
+    box.classList.remove("strip-tabs-drag"); els.forEach((x) => { x.style.transform = ""; });
+    el.classList.remove("dragging"); dropHint(false);
     if (toSplit) return dropSplit(tab, before);
-    const tabs = ws().tabs, from = tabs.indexOf(tab);
-    const others = [...box.querySelectorAll(".strip-tab")].filter((x) => x !== el);
-    let to = others.findIndex((x) => { const r = x.getBoundingClientRect(); return ev.clientX < r.left + r.width / 2; });
-    if (to < 0) to = others.length;
-    if (from < 0 || to === from) return;
-    const act = activeTab();
-    tabs.splice(from, 1); tabs.splice(to, 0, tab);
-    ws().active = Math.max(0, tabs.indexOf(act));
-    layoutTabs(); renderStrip(); saveSession();
+    const tabs = ws().tabs, act = activeTab(), at = tabs.indexOf(tab);
+    if (at >= 0 && to !== at) { tabs.splice(at, 1); tabs.splice(to, 0, tab); ws().active = Math.max(0, tabs.indexOf(act)); }
+    layoutTabs();
+    // Birakilan sekme elden yerine kayar, digerleri zaten yerinde
+    drawStrip(false);
+    const rest = slots[from].x + dx - el.offsetLeft;
+    if (rest) animate(el, [{ transform: `translateX(${rest}px)` }, { transform: "none" }], 240);
+    saveSession();
   };
   el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
 }
@@ -1224,7 +1282,7 @@ function updateTab(tab) {
 
 /* ---------------- Sekme gorunumu ve WebView2 senkronu ---------------- */
 let overlayCount = 0;
-let syncChain = Promise.resolve();
+let syncChain = Promise.resolve(), syncPending = null;
 const viewportEl = $("#viewport");
 const pageEl = $("#page");
 function viewportBounds() {
@@ -1272,8 +1330,46 @@ async function createView(tab, bounds) {
 }
 /* Bir adim hata verir ya da hic donmezse sonraki sayfalar yine de gosterilir */
 function syncView() {
-  syncChain = syncChain.then(() => Promise.race([syncStep(), new Promise((r) => setTimeout(r, 10_000))])).catch((e) => console.error(e));
-  return syncChain;
+  // Sirada bekleyen varsa o zaten en son durumu uygular: animasyonda istekler birikmesin
+  if (syncPending) return syncPending;
+  return syncChain = syncPending = syncChain.then(() => {
+    syncPending = null;
+    let timer;
+    return Promise.race([syncStep(), new Promise((r) => { timer = setTimeout(r, 10_000); })]).finally(() => clearTimeout(timer));
+  }).catch((e) => console.error(e));
+}
+/* Site sayfasi arayuzun ustunde ayri bir katmandir, menu/panel acilinca gizlenmesi gerekir.
+   Yerine son goruntusu konur ki sayfa kararip geri gelmesin. Goruntu yalnizca panel acikken bellektedir. */
+const snapEl = $("#snap");
+let shownViews = [], snapTab = null;
+const clearSnap = () => { snapTab = null; snapEl.replaceChildren(); };
+async function freezePage(tab) {
+  const views = shownViews, full = viewportBounds();
+  if (!views.length || noMotion() || document.body.classList.contains("light-mode")) return;
+  let late = false;
+  const shots = Promise.all(views.map(async ([label, b]) => {
+    const bytes = await invoke("tab_snapshot", { label });
+    if (late || !bytes?.byteLength) throw new Error("no snapshot");
+    const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+    const img = new Image();
+    img.src = url;
+    try { await img.decode(); } finally { URL.revokeObjectURL(url); }
+    Object.assign(img.style, { left: `${(b.x - full.x) / full.width * 100}%`, top: `${(b.y - full.y) / full.height * 100}%`, width: `${b.width / full.width * 100}%`, height: `${b.height / full.height * 100}%` });
+    return img;
+  }));
+  // Goruntu gecikirse panel bekletilmez
+  const imgs = await Promise.race([shots, new Promise((r) => setTimeout(r, 220))]).catch(() => null);
+  late = true;
+  shots.catch(() => {});
+  if (!imgs) return;
+  snapTab = tab.id;
+  snapEl.replaceChildren(...imgs);
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // once cizilsin, sonra sayfa gizlensin
+}
+async function showViews(main, extra = []) {
+  await invoke("tab_show", { label: main[0], bounds: sc(main[1]), extra: scx(extra) }).catch(() => {});
+  shownViews = [main, ...extra];
+  if (snapTab !== null) setTimeout(() => { if (shownViews.length) clearSnap(); }, 60);
 }
 async function syncStep() {
   const tab = activeTab();
@@ -1282,7 +1378,14 @@ async function syncStep() {
   const partner = showWeb && !document.body.classList.contains("page-fs") ? splitPartner(tab) : null;
   document.body.classList.toggle("split-on", !!partner);
   document.body.classList.toggle("web-on", !!showWeb);
-  if (!showWeb) { await invoke("tab_show", { label: null, bounds: sc(viewportBounds()) }).catch(() => {}); return; }
+  if (!showWeb) {
+    const covered = tab?.kind === "web" && !tab.error && overlayCount > 0 && !welcomeOpen;
+    if (!covered || (snapTab !== null && snapTab !== tab.id)) clearSnap();
+    else if (shownViews[0]?.[0] === tab.label) await freezePage(tab);
+    shownViews = [];
+    await invoke("tab_show", { label: null, bounds: sc(viewportBounds()) }).catch(() => {});
+    return;
+  }
   const full = viewportBounds();
   const extra = [];
   if (peek) {
@@ -1291,21 +1394,21 @@ async function syncStep() {
   }
   if (!partner) {
     if (!(await ensureCreated(tab, full))) return;
-    await invoke("tab_show", { label: tab.label, bounds: sc(full), extra: scx(extra) }).catch(() => {});
+    await showViews([tab.label, full], extra);
     return;
   }
   // Ust kenarda 3px: etkin tarafi gosteren ince cizgi icin
   const BAR = 3;
   const leftW = Math.round((full.width - GAP) * split.ratio);
   const left = { x: full.x, y: full.y + BAR, width: leftW, height: full.height - BAR };
-  const right = { x: full.x + leftW + GAP, y: full.y + BAR, width: full.width - leftW - GAP, height: full.height - BAR };
+  const right = { x: full.x + leftW + GAP + Math.round((split.slide ?? 0) * (full.width - leftW)), y: full.y + BAR, width: full.width - leftW - GAP, height: full.height - BAR };
   Object.assign($("#split-handle").style, { left: `${full.x + leftW + GAP / 2}px`, top: `${full.y}px`, height: `${full.height}px` });
   const [ta, tb] = tab.id === split.a ? [tab, partner] : [partner, tab];
   const act = tab === ta ? left : right;
   Object.assign($("#split-bar").style, { left: `${act.x + 6}px`, width: `${act.width - 12}px`, top: `${full.y}px` });
   if (!(await ensureCreated(ta, left)) || !(await ensureCreated(tb, right))) return;
   const [mine, other] = tab === ta ? [left, right] : [right, left];
-  await invoke("tab_show", { label: tab.label, bounds: sc(mine), extra: scx([[partner.label, other], ...extra]) }).catch(() => {});
+  await showViews([tab.label, mine], [[partner.label, other], ...extra]);
 }
 function openSplit(withTab) {
   if (!feature("split")) return;
@@ -1315,10 +1418,10 @@ function openSplit(withTab) {
   if (!other) other = [...ws().tabs].filter((x) => x !== cur && x.kind === "web" && !x.error).sort((x, y) => (y.lastActive ?? 0) - (x.lastActive ?? 0))[0];
   if (!other) return;
   const target = Number(S("splitRatio")) || 0.5;
-  split = { a: cur.id, b: other.id, ratio: noMotion() ? target : 0.96 };
+  split = { a: cur.id, b: other.id, ratio: target, slide: noMotion() ? 0 : 1 };
   if (noMotion()) return syncView();
-  // Acilis: ikinci sayfa sagdan yayla kayar
-  splitSpring.set(split.ratio); splitSpring.to(target);
+  // Acilis: ikinci sayfa sagdan kayar. Genisligi bastan son halindedir, site her karede yeniden dizilmez
+  slideSpring.set(1); slideSpring.to(0);
 }
 function closeSplit() { split = null; syncView(); }
 function swapSplit() { if (!split) return; [split.a, split.b] = [split.b, split.a]; split.ratio = 1 - split.ratio; syncView(); }
@@ -1327,8 +1430,9 @@ let syncQueued = false;
 function scheduleSync() {
   if (syncQueued) return;
   syncQueued = true;
-  requestAnimationFrame(() => syncView().finally(() => { syncQueued = false; }));
+  requestAnimationFrame(() => { syncQueued = false; syncView(); });
 }
+const slideSpring = new Spring(0, { response: 0.34 }, (v) => { if (split) { split.slide = Math.max(0, v); scheduleSync(); } });
 const splitSpring = new Spring(0.5, { response: 0.34 }, (v) => { if (split) { split.ratio = v; scheduleSync(); } });
 
 /* Frost Peek: baglantiyi sayfadan cikmadan onizle (Shift + tik) */
@@ -1360,7 +1464,7 @@ function nextDialog() {
   if (dialogOpen || !dialogQueue.length) return;
   const d = dialogQueue.shift();
   dialogOpen = true;
-  pushOverlay();
+  const ready = pushOverlay();
   const input = d.kind === "prompt" ? h("input", { class: "text-input", value: d.value }) : null;
   const user = d.kind === "auth" ? h("input", { class: "text-input", placeholder: t("dlg.user"), autocomplete: "username" }) : null;
   const pass = d.kind === "auth" ? h("input", { class: "text-input", type: "password", placeholder: t("dlg.pass"), autocomplete: "current-password" }) : null;
@@ -1383,6 +1487,7 @@ function nextDialog() {
   wrap.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(d.kind === "alert"); } });
   document.body.append(wrap);
   (input ?? user ?? modal.querySelector(".btn.primary")).focus();
+  ready.then(() => { animate(wrap, [{ opacity: 0 }, { opacity: 1 }]); animate(modal, [{ transform: "scale(.96)" }, { transform: "none" }], 220); });
 }
 listen("frost-dialog", ({ payload: d }) => { dialogQueue.push(d); nextDialog(); });
 
@@ -1733,11 +1838,14 @@ function renderSpeed(tab) {
     handle.addEventListener("pointerup", up);
   });
 }
+let lastPageTab = null;
 function activate() {
   const tab = activeTab();
   if (speedAbort && tab?.kind !== "speed") { speedAbort.abort(); speedAbort = null; }
   if (tab) tab.lastActive = Date.now();
   renderPage();
+  if (tab && tab.id !== lastPageTab && !pageEl.hidden) animate(pageEl, [{ opacity: 0 }, { opacity: 1 }], 140);
+  lastPageTab = tab?.id;
   renderToolbar();
   if (tab) renderTabRow(tab);
   syncView();
@@ -1746,7 +1854,8 @@ new ResizeObserver(() => syncView()).observe(viewportEl);
 window.addEventListener("resize", () => syncView());
 
 /* Bir ekran (menu, komut paneli) web sayfasinin ustune acilacaksa sayfa gecici olarak gizlenir */
-function pushOverlay() { overlayCount++; syncView(); }
+/* Donen soz: sayfa gizlendi, panel gorunebilir (en cok 300 ms beklenir) */
+function pushOverlay() { overlayCount++; return Promise.race([syncView(), new Promise((r) => setTimeout(r, 300))]); }
 function popOverlay() { overlayCount = Math.max(0, overlayCount - 1); syncView(); }
 
 /* ---------------- Gezinme ---------------- */
@@ -1832,7 +1941,7 @@ function renderToolbar() {
     main.append(h("span", { class: "domain" }, hostOf(tab.url) || tab.url));
     main.title = tab.url;
   } else if (tab && INTERNAL.includes(tab.kind)) {
-    main.append(h("span", { class: "domain" }, `Frost · ${t(tab.kind)}`)); main.title = "";
+    main.append(h("span", { class: "domain" }, t(tab.kind).startsWith("Frost") ? t(tab.kind) : `Frost · ${t(tab.kind)}`)); main.title = "";
   } else {
     main.append(h("span", { class: "placeholder" }, t("addressPlaceholder"))); main.title = "";
   }
@@ -2309,11 +2418,14 @@ const pSpring = new Spring(0, { response: 0.28 }, (p) => {
   const k = Math.max(0, Math.min(1, p));
   palette.style.opacity = k;
   palette.style.transform = `scale(${0.94 + 0.06 * p})`;
-  palette.style.filter = k < 0.999 ? `blur(${(1 - k) * 6}px)` : "none";
   scrim.style.opacity = k;
+  // Kapanis bitmeden sayfa ustune gelip animasyonu kesmesin
+  if (paletteClosing && k < 0.04) { paletteClosing = false; popOverlay(); }
 });
+let paletteClosing = false;
 function openPalette(mode = "current", origin) {
-  if (!paletteMode) pushOverlay();
+  let ready = null;
+  if (paletteClosing) paletteClosing = false; else if (!paletteMode) ready = pushOverlay();
   paletteMode = mode;
   palette.style.transform = "none";
   const r = (origin ?? $("#address")).getBoundingClientRect(), p = palette.getBoundingClientRect();
@@ -2323,16 +2435,18 @@ function openPalette(mode = "current", origin) {
   const tab = activeTab();
   pInput.value = mode === "current" && tab?.kind === "web" ? tab.url : "";
   renderResults();
-  pSpring.to(1);
+  const show = () => { if (paletteMode) pSpring.to(1, { response: 0.28 }); };
+  ready ? ready.then(show) : show();
   pInput.focus(); pInput.select();
 }
-function closePalette() {
+function closePalette({ now = false } = {}) {
   if (!paletteMode) return;
   paletteMode = null;
   palette.classList.remove("open"); scrim.classList.remove("open");
   pInput.blur();
-  pSpring.to(0);
-  popOverlay();
+  paletteClosing = !now;
+  if (now) popOverlay();
+  pSpring.to(0, { response: 0.2 });
 }
 async function renderResults() {
   const seq = ++pSeq;
@@ -2407,7 +2521,7 @@ function runResult(i) {
   const r = pResults[i];
   const raw = pInput.value.trim();
   const mode = paletteMode;
-  closePalette();
+  closePalette({ now: true }); // secilen sey hemen acilsin
   if (r) r.run();
   else if (raw) navigate(raw, { mode: mode === "current" ? "current" : "new", privateTab: mode === "private" });
   else if (mode === "new" || mode === "private") openTab({ private: mode === "private" });
@@ -2425,7 +2539,7 @@ pInput.addEventListener("keydown", (e) => {
   }
   else if (e.key === "Escape") { e.preventDefault(); closePalette(); }
 });
-scrim.addEventListener("pointerdown", closePalette);
+scrim.addEventListener("pointerdown", () => closePalette());
 
 /* ---------------- Menuler ---------------- */
 let openMenuEl = null;
@@ -2433,7 +2547,7 @@ function closeMenu() { if (openMenuEl) { openMenuEl.remove(); openMenuEl = null;
 function showMenu(items, x, y) {
   items = items.filter(Boolean);
   closeMenu();
-  pushOverlay();
+  const ready = pushOverlay();
   const menu = h("div", { class: "menu", role: "menu" });
   for (const it of items) {
     if (it === "-") { menu.append(h("hr")); continue; }
@@ -2446,8 +2560,17 @@ function showMenu(items, x, y) {
   menu.style.left = left + "px"; menu.style.top = top + "px";
   menu.style.transformOrigin = `${x - left}px ${y - top}px`;
   openMenuEl = menu;
-  if (!noMotion()) menu.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.2,.8,.2,1)" });
-  menu.querySelector("button")?.focus();
+  menu.style.opacity = "0";
+  ready.then(() => { menu.style.opacity = ""; animate(menu, [{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], 160); });
+  // Acilista hicbir satir secili gorunmez; ok tuslariyla gezilir
+  menu.tabIndex = -1;
+  menu.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const items = $$("button:not(:disabled)", menu), i = items.indexOf(document.activeElement), n = items.length;
+    items[e.key === "ArrowDown" ? (i + 1) % n : (i < 0 ? n - 1 : (i - 1 + n) % n)]?.focus();
+  });
+  menu.focus({ preventScroll: true });
 }
 document.addEventListener("pointerdown", (e) => { if (openMenuEl && !openMenuEl.contains(e.target)) closeMenu(); }, true);
 function mainMenu(anchor) {
@@ -2596,6 +2719,8 @@ listen("tab-event", ({ payload: p }) => {
     const on = p.kind === "fullscreen-on";
     if (tab !== activeTab()) return;
     if (on && !document.body.classList.contains("fullscreen")) { tab.pageFs = true; document.body.classList.add("page-fs"); toggleFullscreen(true); }
+    // F11 zaten aciksa: site cikarken pencereyi de kucultur, tam ekrani geri al
+    else if (!on && !tab.pageFs && document.body.classList.contains("fullscreen")) toggleFullscreen(true);
     else if (!on && tab.pageFs) { tab.pageFs = false; document.body.classList.remove("page-fs"); toggleFullscreen(false); }
     return;
   }
@@ -2659,26 +2784,69 @@ setInterval(() => {
 
 /* ---------------- Kenar cubugu genisligi ---------------- */
 const MIN_W = 200, MAX_W = 380;
-const widthSpring = new Spring(250, { response: 0.3 }, (w) => { document.documentElement.style.setProperty("--sidebar-w", w + "px"); });
+const sidebarEl = $("#sidebar");
+const widthSpring = new Spring(250, { response: 0.3 }, (w) => {
+  const px = Math.max(0, Math.round(w)), pad = px < 20 ? `${px / 2}px` : "";
+  if (sidebarEl.style.width === `${px}px`) return;
+  sidebarEl.style.width = `${px}px`;
+  sidebarEl.style.paddingLeft = sidebarEl.style.paddingRight = pad;
+  if (px === Math.round(widthSpring.target)) layoutSegments(false);
+});
 
 /* Kenar cubugunu kucult: sekmeler yaylı bir animasyonla uste tasinir */
 const STRIP_H = 34;
 const stripSpring = new Spring(0, { response: 0.32 }, (v) => {
-  document.documentElement.style.setProperty("--strip-h", v + "px");
+  for (const el of [viewportEl, pageEl, $("#tabstrip")]) el.style.setProperty("--strip-h", `${Math.max(0, Math.round(v))}px`);
   $("#tabstrip").style.opacity = String(Math.min(1, v / STRIP_H));
 });
+let stripDrag = false, stripQueued = false;
+const stripEls = new Map(); // sekme id -> { el, sig }
+/* Bir islemde defalarca cagrilir: karede bir kez cizilir */
 function renderStrip() {
-  if (!document.body.classList.contains("tabs-top")) return;
-  const box = $("#strip-tabs"), cur = activeTab();
-  box.replaceChildren(...ws().tabs.map((tab) => {
-    const x = h("span", { class: "x", role: "button", "aria-label": t("closeTab"), html: icon("close"), onclick: (e) => { e.stopPropagation(); closeTab(tab.id); } });
-    const el = h("button", { class: "strip-tab" + (tab === cur ? " active" : ""), title: tabTitle(tab), onclick: (e) => { if (!e.currentTarget.dataset.dragged) selectTab(tab.id); },
-      onauxclick: (e) => { if (e.button === 1) closeTab(tab.id); } }, tabIcon(tab), h("span", { class: "t" }, tabTitle(tab)), x);
-    el.addEventListener("contextmenu", (e) => { e.preventDefault(); tabMenu(e, tab); });
-    el.addEventListener("pointerdown", (e) => startStripPress(e, tab, el));
-    el.addEventListener("pointerenter", () => tabMemHover(tab, el));
-    return el;
-  }));
+  if (stripQueued || !document.body.classList.contains("tabs-top")) return;
+  stripQueued = true;
+  requestAnimationFrame(() => { stripQueued = false; drawStrip(); });
+}
+function stripTab(tab) {
+  const x = h("span", { class: "x", role: "button", "aria-label": t("closeTab"), html: icon("close"), onclick: (e) => { e.stopPropagation(); closeTab(tab.id); } });
+  const el = h("button", { class: "strip-tab", onclick: (e) => { if (!e.currentTarget.dataset.dragged) selectTab(tab.id); },
+    onauxclick: (e) => { if (e.button === 1) closeTab(tab.id); } }, h("span"), h("span", { class: "t" }), x);
+  el.addEventListener("contextmenu", (e) => { e.preventDefault(); tabMenu(e, tab); });
+  el.addEventListener("pointerdown", (e) => startStripPress(e, tab, el));
+  el.addEventListener("pointerenter", () => tabMemHover(tab, el));
+  return { el, sig: "" };
+}
+function drawStrip(flip = true) {
+  if (stripDrag || !document.body.classList.contains("tabs-top")) return;
+  const box = $("#strip-tabs"), cur = activeTab(), tabs = ws().tabs;
+  const before = [...box.children];
+  const els = tabs.map((tab) => {
+    let v = stripEls.get(tab.id);
+    if (!v) stripEls.set(tab.id, v = stripTab(tab));
+    const sig = tabSig(tab);
+    if (v.sig !== sig) {
+      v.sig = sig;
+      v.el.replaceChild(tabIcon(tab), v.el.firstChild);
+      v.el.children[1].textContent = v.el.title = tabTitle(tab);
+    }
+    v.el.classList.toggle("active", tab === cur);
+    return v.el;
+  });
+  if (before.length !== els.length || els.some((el, i) => el !== before[i])) {
+    // Acilan, kapanan ya da yer degisen sekmede digerleri ziplamaz, yerine kayar
+    flip = flip && before.length > 0 && !noMotion();
+    const old = flip ? new Map(before.map((el) => [el, el.offsetLeft])) : null;
+    box.replaceChildren(...els);
+    const ids = new Set(tabs.map((x) => x.id));
+    for (const id of stripEls.keys()) if (!ids.has(id)) stripEls.delete(id);
+    if (flip) {
+      const moves = els.map((el) => [el, old.has(el) ? old.get(el) - el.offsetLeft : null]);
+      for (const [el, d] of moves) {
+        if (d === null) animate(el, [{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }], 200);
+        else if (d) animate(el, [{ transform: `translateX(${d}px)` }, { transform: "none" }], 220);
+      }
+    }
+  }
   box.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 function setTabsTop(on, { animate = true } = {}) {
@@ -2686,8 +2854,7 @@ function setTabsTop(on, { animate = true } = {}) {
   const w = on ? 0 : Math.max(MIN_W, Math.min(MAX_W, Number(S("sidebarW")) || 250));
   if (animate) { widthSpring.to(w); stripSpring.to(on ? STRIP_H : 0); }
   else { widthSpring.set(w); stripSpring.set(on ? STRIP_H : 0); }
-  renderStrip();
-  if (!on) setTimeout(() => layoutSegments(false), 50);
+  drawStrip(false);
 }
 $("#tabs-collapse").addEventListener("click", () => { setSetting("tabsTop", true).catch(() => {}); setTabsTop(true); });
 $("#strip-side").addEventListener("click", () => { setSetting("tabsTop", false).catch(() => {}); setTabsTop(false); });
@@ -2723,11 +2890,11 @@ $("#resize-handle").addEventListener("pointerdown", (e) => {
 const welcome = { step: 0, engine: "google", theme: "siyah", sources: null, source: null, bm: true, hist: true };
 function renderWelcome() {
   const panel = $("#welcome-panel");
-  const step = h("div", { class: "welcome-step enter" });
+  const step = h("div", { class: "welcome-step" });
   const next = (label, onclick) => h("button", { class: "welcome-next" + (label ? " text" : ""), "aria-label": label || t("go"), onclick, html: label ? "" : icon("arrow") }, label || null);
   const s = welcome.step;
   if (s === 0) {
-    step.append(h("h1", { class: "welcome-title" }, ...t("welcome.title").split("\n").flatMap((line, i) => (i ? [h("br"), line] : [line]))),
+    step.append(h("div", { class: "welcome-mark", html: icon("mark") }), h("h1", { class: "welcome-title" }, ...t("welcome.title").split("\n").map((line) => h("span", { style: "display:block" }, line))),
       h("p", { class: "welcome-sub" }, t("welcome.sub")),
       next(null, () => go(1)));
   } else if (s === 1) {
@@ -2770,10 +2937,44 @@ function renderWelcome() {
         next(t("welcome.defYes"), () => { invoke("open_default_apps").catch(() => {}); finishWelcome(); }),
         h("button", { class: "welcome-skip", onclick: finishWelcome }, t("welcome.defNo"))));
   }
-  const dots = h("div", { class: "welcome-dots", "aria-hidden": "true" }, [0, 1, 2, 3, 4].map((i) => h("span", { class: i === s ? "on" : "" })));
-  panel.replaceChildren(step, dots);
-  step.querySelector("button")?.focus({ preventScroll: true });
+  $$("#welcome-dots span").forEach((el, i) => el.classList.toggle("on", i === s));
+  const old = $(".welcome-step:not(.leaving)", panel), from = welcome.shown;
+  welcome.shown = s;
+  if (old && from === s) {
+    // Ayni adimda secim degisti: yerinde guncelle, giris animasyonu tekrarlanmasin
+    old.replaceWith(step);
+    step.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
+    return;
+  }
+  const dir = from === undefined || s >= from ? 1 : -1;
+  if (old) {
+    old.classList.add("leaving"); old.inert = true;
+    const out = animate(old, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-36 * dir}px)` }], 200);
+    if (out) out.onfinish = () => old.remove(); else old.remove();
+  }
+  panel.append(step);
+  $$(".welcome-next", step).at(-1)?.focus({ preventScroll: true });
+  enterWelcome(step, from === undefined, dir);
   function go(n) { welcome.step = n; renderWelcome(); }
+}
+/* Ilk acilista: isik belirir, kar tanesi cizilir, satirlar sirayla yerine oturur. Sonraki adimlar yandan gelir */
+function enterWelcome(step, first, dir) {
+  if (noMotion()) return;
+  const ease = "cubic-bezier(.16,1,.3,1)";
+  const parts = [...step.children].flatMap((el) => el.matches(".welcome-title") && el.children.length ? [...el.children] : [el]);
+  const base = first ? 260 : 60;
+  parts.forEach((el, i) => {
+    if (el.matches(".welcome-mark")) return;
+    el.animate([{ opacity: 0, transform: first ? "translateY(26px)" : `translateX(${44 * dir}px)` }, { opacity: 1, transform: "none" }],
+      { duration: first ? 900 : 520, delay: base + i * (first ? 110 : 45), easing: ease, fill: "backwards" });
+  });
+  const mark = $(".welcome-mark svg", step);
+  if (!mark) return;
+  mark.animate([{ transform: "rotate(-60deg) scale(.86)" }, { transform: "none" }], { duration: 1500, easing: ease });
+  const path = $("path", mark);
+  path.setAttribute("pathLength", "1");
+  path.animate([{ strokeDasharray: "0 1", opacity: 0 }, { opacity: 1, offset: 0.15 }, { strokeDasharray: "1 0", opacity: 1 }], { duration: 1300, easing: "cubic-bezier(.4,0,.2,1)" });
+  if (first) $("#welcome-panel").animate([{ opacity: 0, transform: "scale(.985)" }, { opacity: 1, transform: "none" }], { duration: 900, easing: ease });
 }
 async function finishWelcome() {
   await Promise.all([setSetting("searchEngine", welcome.engine), setSetting("theme", welcome.theme), setSetting("lang", lang)]).catch(() => {});
@@ -2781,9 +2982,12 @@ async function finishWelcome() {
   applyTheme();
   await loadBookmarks();
   const el = $("#welcome");
-  const done = () => { el.hidden = true; startBrowser(true); };
-  if (noMotion()) return done();
-  el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: "ease-out" }).finished.then(done);
+  // Tarayici arkada hazirlanir, karsilama onun uzerinden acilarak kaybolur
+  startBrowser(true);
+  const done = () => { el.hidden = true; $(".welcome-step", el)?.remove(); welcome.shown = undefined; syncView(); };
+  el.style.pointerEvents = "none";
+  const out = animate(el, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(1.03)" }], 420);
+  if (out) out.onfinish = done; else done();
 }
 $$("#lang-switch button").forEach((b) => b.addEventListener("click", async () => {
   lang = b.dataset.lang;

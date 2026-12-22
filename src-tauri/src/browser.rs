@@ -403,7 +403,7 @@ pub mod win {
     use webview2_com::{take_pwstr, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler, FocusChangedEventHandler, TrySuspendCompletedHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceRequestedEventArgs,
-        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     };
@@ -554,31 +554,38 @@ pub mod win {
 
     /// Frost Capture: sekmenin gorunen kismini PNG olarak kaydeder.
     pub fn capture(wv: &tauri::Webview, app: AppHandle, path: std::path::PathBuf) {
+        snapshot(wv, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, move |img| {
+            let ok = img.is_some_and(|b| std::fs::write(&path, b).is_ok());
+            let _ = app.emit_to("main", "capture-done", serde_json::json!({ "ok": ok, "path": path.display().to_string() }));
+        });
+    }
+
+    /// Panel acikken sayfanin yerine konan goruntu (yalnizca bellekte)
+    pub fn snapshot_jpeg(wv: &tauri::Webview, tx: std::sync::mpsc::Sender<Option<Vec<u8>>>) {
+        snapshot(wv, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, move |img| { let _ = tx.send(img); });
+    }
+
+    fn snapshot(wv: &tauri::Webview, format: COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT, then: impl FnOnce(Option<Vec<u8>>) + Send + 'static) {
         use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
         use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
         let _ = wv.with_webview(move |pw| unsafe {
-            let Ok(core) = pw.controller().CoreWebView2() else { return };
-            let Ok(stream) = CreateStreamOnHGlobal(Default::default(), true) else { return };
+            let Ok(core) = pw.controller().CoreWebView2() else { return then(None) };
+            let Ok(stream) = CreateStreamOnHGlobal(Default::default(), true) else { return then(None) };
             let s2 = stream.clone();
             let done = CapturePreviewCompletedHandler::create(Box::new(move |res| {
-                let mut ok = res.is_ok();
-                if ok {
-                    ok = false;
-                    if let Ok(hg) = GetHGlobalFromStream(&s2) {
-                        let size = GlobalSize(hg);
-                        let ptr = GlobalLock(hg) as *const u8;
-                        if !ptr.is_null() && size > 0 {
-                            let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
-                            let _ = GlobalUnlock(hg);
-                            ok = std::fs::write(&path, bytes).is_ok();
-                        }
+                let mut img = None;
+                if let (true, Ok(hg)) = (res.is_ok(), GetHGlobalFromStream(&s2)) {
+                    let size = GlobalSize(hg);
+                    let ptr = GlobalLock(hg) as *const u8;
+                    if !ptr.is_null() {
+                        if size > 0 { img = Some(std::slice::from_raw_parts(ptr, size).to_vec()); }
+                        let _ = GlobalUnlock(hg);
                     }
                 }
-                let detail = path.display().to_string();
-                let _ = app.emit_to("main", "capture-done", serde_json::json!({ "ok": ok, "path": detail }));
+                then(img);
                 Ok(())
             }));
-            let _ = core.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &done);
+            let _ = core.CapturePreview(format, &stream, &done);
         });
     }
 

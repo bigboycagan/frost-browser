@@ -390,6 +390,23 @@ async fn tab_state(caller: Webview, app: AppHandle, label: String) -> R<Option<s
     { let _ = (app, label); Ok(None) }
 }
 
+/// Gorunen sekmenin o anki goruntusu (JPEG). Diske yazilmaz.
+#[tauri::command]
+async fn tab_snapshot(caller: Webview, app: AppHandle, label: String) -> R<tauri::ipc::Response> {
+    only_ui(&caller)?;
+    #[cfg(windows)]
+    {
+        let wv = app.get_webview(&label).filter(|_| label.starts_with("tab-")).ok_or("Sekme bulunamadı")?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        browser::win::snapshot_jpeg(&wv, tx);
+        let img = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(400)))
+            .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        return img.map(tauri::ipc::Response::new).ok_or_else(|| "Görüntü alınamadı".to_string());
+    }
+    #[cfg(not(windows))]
+    { let _ = (app, label); Err("Yalnızca Windows".into()) }
+}
+
 /// Uyanan sekme kaldigi yere kaydirilir
 #[tauri::command]
 fn tab_scroll(caller: Webview, app: AppHandle, label: String, y: f64) -> R<()> {
@@ -657,7 +674,7 @@ fn main() {
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
             downloads_list, download_open, clear_data, import_detect, import_run,
-            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, diag_open, tab_state, tab_scroll, tab_memory, tab_capture, open_path
+            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, diag_open, tab_state, tab_snapshot, tab_scroll, tab_memory, tab_capture, open_path
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

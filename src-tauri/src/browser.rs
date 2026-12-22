@@ -659,6 +659,7 @@ pub fn action(app: &AppHandle, label: &str, action: &str) -> Result<(), String> 
         "reload" => wv.reload(),
         "stop" => wv.eval("window.stop()"),
         "focus" => wv.set_focus(),
+        "hush" => wv.eval("document.querySelectorAll('video,audio').forEach((m) => m.pause())"),
         _ => return Err("Bilinmeyen işlem".into()),
     };
     result.map_err(|e| e.to_string())

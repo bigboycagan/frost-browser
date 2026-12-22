@@ -1203,7 +1203,7 @@ async function closeTab(id) {
   if (split && (split.a === id || split.b === id)) split = null;
   if (w.active >= w.tabs.length) w.active = Math.max(0, w.tabs.length - 1);
   else if (i < w.active) w.active--;
-  if (tab.created) invoke("tab_close", { label: tab.label }).catch(() => {});
+  if (tab.created) closeView(tab.label);
   if (w === ws()) {
     const v = views.get(id);
     if (v) { views.delete(id); v.el.style.pointerEvents = "none"; v.o.to(0, { response: 0.2 }); setTimeout(() => v.el.remove(), 300); }
@@ -1256,6 +1256,7 @@ function ensureCreated(tab, bounds) {
 }
 async function createView(tab, bounds) {
   const label = tab.label;
+  tab.hasPage = tab.dlOnly = false;
   try {
     await invoke("tab_create", { label, url: tab.url, private: tab.private, zoom: pageZoom(tab), bounds: sc(bounds) });
     // Acilirken kapatildiysa arkada gizli bir sayfa kalmasin
@@ -1344,7 +1345,7 @@ function openPeek(url) {
 }
 function closePeek(sync = true) {
   if (!peek) return;
-  if (peek.tab.created) invoke("tab_close", { label: peek.tab.label }).catch(() => {});
+  if (peek.tab.created) closeView(peek.tab.label);
   peek = null;
   $("#peek-bar").hidden = true;
   if (sync) syncView();
@@ -1473,17 +1474,38 @@ listen("perm-ask", ({ payload: p }) => { permQueue.push(p); showPerm(); });
 /* Indirme yoneticisi: canli ilerleme, duraklat, devam, iptal */
 const dlLive = new Map();
 let dlRenderAt = 0;
-let dlStartedAt = 0;
-function closeDlTabs() {
-  if ([...dlLive.values()].some((d) => d.state === "progress" || d.state === "paused")) return;
-  for (const tab of allTabs()) if (tab.dlOnly && tab !== activeTab()) closeTab(tab.id);
+const dlActive = (label) => [...dlLive.values()].some((d) => d.label === label && (d.state === "progress" || d.state === "paused"));
+const dlOrphans = new Set(); // sekmesi kapatilmis ama indirmesi suren sayfalar
+/* Sayfa kapanirsa WebView2 indirmesini de iptal eder: indirme bitene kadar gizli ve sessiz tutulur */
+function closeView(label) {
+  if (!dlActive(label)) return invoke("tab_close", { label }).catch(() => {});
+  dlOrphans.add(label);
+  invoke("tab_action", { label, action: "hush" }).catch(() => {});
+}
+/* Yalnizca indirme icin acilan bos sekme (target=_blank): onceki sekmeye don, indirme bitince kapat */
+function dlTabStarted(label) {
+  const tab = tabByLabel(label);
+  if (!tab || tab.kind !== "web" || tab.hasPage) return;
+  tab.dlOnly = true; tab.loading = false;
+  const i = ws().active;
+  if (tab === activeTab() && ws().tabs.length > 1) selectTab(ws().tabs[i > 0 ? i - 1 : 1].id);
+  else updateTab(tab);
+}
+function dlTabEnded(label) {
+  // Kisa bekleme: indirme kaydi listeye "bitti" diye yazilsin
+  setTimeout(() => {
+    if (dlActive(label)) return;
+    if (dlOrphans.delete(label)) invoke("tab_close", { label }).catch(() => {});
+    const tab = tabByLabel(label);
+    if (tab?.dlOnly) closeTab(tab.id);
+  }, 800);
 }
 listen("dl-progress", ({ payload: d }) => {
   const first = !dlLive.has(d.id);
-  if (first) dlStartedAt = Date.now();
+  if (first) dlTabStarted(d.label);
   dlLive.set(d.id, d);
   if (first && d.risky) toast(t("dl.riskyToast", d.path.split(/[\\/]/).pop()), { timeout: 8000 });
-  if (d.state === "done" || d.state === "failed") closeDlTabs();
+  if (d.state === "done" || d.state === "failed") dlTabEnded(d.label);
   if (d.state === "done" || d.state === "failed") setTimeout(() => { dlLive.delete(d.id); if (activeTab()?.kind === "downloads") renderPage(); }, 1500);
   if (activeTab()?.kind === "downloads" && Date.now() - dlRenderAt > 300) { dlRenderAt = Date.now(); renderPage(); }
 });
@@ -1525,8 +1547,10 @@ const mb = (b) => `${Math.round(b / 1048576)} MB`;
 /* Uyutmak bir sey kaybettirecekse sekme uyumaz: ses/video caliyor, video yarida, form dolu, indirme suruyor */
 async function canSleep(tab) {
   if (!tab.created || tab.kind !== "web") return false;
-  if ([...dlLive.values()].some((d) => d.state === "progress" || d.state === "paused")) return false;
+  tab.busy = true; // aksi anlasilana kadar dondurma da
+  if (dlActive(tab.label)) return false;
   const st = await invoke("tab_state", { label: tab.label }).catch(() => undefined);
+  tab.busy = st === undefined || !!(st?.audio || st?.playing);
   if (st === undefined) return false; // sayfa cevap vermedi: durumu bilinmiyorsa uyutma
   if (!st) return true;
   if (st.audio || st.playing || st.partial || st.form) return false;
@@ -1553,7 +1577,7 @@ async function reduceUsage() {
   const before = await invoke("perf_memory").catch(() => null);
   const cur = activeTab(), partner = splitPartner(cur);
   await Promise.all(allTabs().filter((tab) => tab !== cur && tab !== partner && tab !== peek?.tab).map(sleepTabSafe));
-  await invoke("perf_suspend", { keep: [cur?.label, partner?.label, peek?.tab.label].filter(Boolean) }).catch(() => {});
+  await invoke("perf_suspend", { keep: [cur?.label, partner?.label, peek?.tab.label, ...allTabs().filter((x) => x.created && x.busy).map((x) => x.label), ...dlOrphans].filter(Boolean) }).catch(() => {});
   await new Promise((r) => setTimeout(r, 2500));
   const after = await invoke("perf_memory").catch(() => null);
   perfLast = before && after ? { before: before.bytes, after: after.bytes } : null;
@@ -1730,6 +1754,7 @@ async function navigate(input, { mode = "current", privateTab = false } = {}) {
   const text = (input ?? "").trim();
   if (!text) return;
   const tab = activeTab();
+  if (tab && mode === "current") tab.dlOnly = false;
   if (mode === "current" && tab && tab.kind === "web" && tab.created && !tab.error) {
     try { tab.url = await invoke("tab_navigate", { label: tab.label, input: text }); tab.loading = true; updateTab(tab); saveSession(); }
     catch (e) { toast(typeof e === "string" ? e : t("genericError"), { error: true }); }
@@ -1739,7 +1764,7 @@ async function navigate(input, { mode = "current", privateTab = false } = {}) {
   try { url = await invoke("resolve_input", { input: text }); } catch (e) { toast(typeof e === "string" ? e : t("genericError"), { error: true }); return; }
   if (!url) url = text; // tarayici disi onizleme
   if (mode === "current" && tab && !(tab.private !== privateTab && privateTab)) {
-    if (tab.created) { await invoke("tab_close", { label: tab.label }).catch(() => {}); tab.created = false; tab.label = `tab-${Date.now().toString(36)}-${++uid}`; }
+    if (tab.created) { await closeView(tab.label); tab.created = false; tab.label = `tab-${Date.now().toString(36)}-${++uid}`; }
     Object.assign(tab, { kind: "web", url, title: "", icon: null, error: null, netError: null, canBack: false, canFwd: false, loading: true });
     updateTab(tab); activate(); saveSession();
   } else {
@@ -1757,7 +1782,7 @@ async function goHome() {
   const home = S("homepage");
   if (home) return navigate(home);
   const tab = activeTab(); if (!tab) return;
-  if (tab.created) { await invoke("tab_close", { label: tab.label }).catch(() => {}); tab.created = false; }
+  if (tab.created) { await closeView(tab.label); tab.created = false; tab.label = `tab-${Date.now().toString(36)}-${++uid}`; }
   Object.assign(tab, { kind: "start", url: "", title: "", loading: false, error: null });
   updateTab(tab); activate(); saveSession();
 }
@@ -2552,6 +2577,7 @@ listen("tab-event", ({ payload: p }) => {
   else if (p.kind === "nav") { tab.canBack = p.title[0] === "1"; tab.canFwd = p.title[1] === "1"; if (tab === activeTab()) renderToolbar(); return; }
   else if (p.kind === "icon") { if (tab.private || !/^https?:/.test(p.url) || tab.icon === p.url) return; tab.icon = p.url; }
   else if (p.kind === "ok") {
+    if (p.url && p.url !== "about:blank") { tab.hasPage = true; tab.dlOnly = false; }
     if (!tab.netError) return;
     tab.netError = null; tab.error = null;
     if (tab === activeTab() || tab === splitPartner(activeTab())) { renderPage(); syncView(); }
@@ -2559,25 +2585,6 @@ listen("tab-event", ({ payload: p }) => {
   else if (p.kind === "stopped") {
     tab.loading = false;
     if (p.url && p.url !== "about:blank") tab.url = p.url;
-    // Yalnizca indirme icin acilan sekme bos kalir: once onceki sekmeye don, indirme bitince kapat
-    else if (Date.now() - dlStartedAt < 5000 && ws().tabs.length > 1 && ws().tabs.includes(tab)) {
-      tab.dlOnly = true;
-      if (tab === activeTab()) { const i = ws().active; selectTab(ws().tabs[i > 0 ? i - 1 : 1].id); }
-      closeDlTabs();
-    }
-  }
-  else if (p.kind === "focus") {
-    // Split'te diger tarafa tiklaninca o taraf etkin olur (adres cubugu ona gecer)
-    if (tab !== activeTab() && splitPartner(activeTab()) === tab) selectTab(tab.id);
-    return;
-  }
-  else if (p.kind === "fullscreen-on" || p.kind === "fullscreen-off") {
-    // Site (or. YouTube) tam ekrana gecti: kenarlar ve kenar cubugu kalmasin, sekme tum ekrani kaplasin
-    const on = p.kind === "fullscreen-on";
-    if (tab !== activeTab()) return;
-    if (on && !document.body.classList.contains("fullscreen")) { tab.pageFs = true; document.body.classList.add("page-fs"); toggleFullscreen(true); }
-    else if (!on && tab.pageFs) { tab.pageFs = false; document.body.classList.remove("page-fs"); toggleFullscreen(false); }
-    return;
   }
   updateTab(tab);
   saveSession();

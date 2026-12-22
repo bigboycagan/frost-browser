@@ -25,7 +25,7 @@ thread_local! {
 fn next_id() -> u64 { NEXT.with(|n| { let v = n.get(); n.set(v + 1); v }) }
 
 #[derive(Serialize, Clone)]
-struct DlProgress { id: u64, url: String, path: String, received: i64, total: i64, state: &'static str, risky: bool }
+struct DlProgress { id: u64, label: String, url: String, path: String, received: i64, total: i64, state: &'static str, risky: bool }
 
 #[derive(Serialize, Clone)]
 struct NetError { label: String, kind: &'static str, url: String }
@@ -175,7 +175,7 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
                         if err.is_ok() && res == "true" { let _ = a.emit_to("main", "net-error", NetError { label: l.clone(), kind: "server", url: url.clone() }); }
                         Ok(())
                     }));
-                    let _ = core.ExecuteScript(&HSTRING::from("!document.body || (!document.body.children.length && !document.body.textContent.trim())"), &done);
+                    let _ = core.ExecuteScript(&HSTRING::from("location.protocol === 'chrome-error:' || !document.body || (!document.body.children.length && !document.body.textContent.trim())"), &done);
                 }
                 return Ok(());
             }
@@ -240,7 +240,8 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
         let Some(args) = args else { return Ok(()) };
         let mut k = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
         args.ProcessFailedKind(&mut k)?;
-        if k == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED || k == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
+        // Kisa sureli takilma (UNRESPONSIVE) cokme sayilmaz: sayfa kendine gelebilir
+        if k == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
             let _ = a.emit_to("main", "net-error", NetError { label: l.clone(), kind: "crash", url: String::new() });
         }
         Ok(())
@@ -248,7 +249,7 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
     let _ = core.add_ProcessFailed(&crash, &mut token);
     // --- Indirmeler
     if let Ok(c4) = core.cast::<ICoreWebView2_4>() {
-        let a = app.clone();
+        let (a, l) = (app.clone(), label.clone());
         let h = DownloadStartingEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2DownloadStartingEventArgs>| {
             let Some(args) = args else { return Ok(()) };
             // Edge'in indirme penceresi acilmasin: Frost kendi listesinde gosterir
@@ -260,12 +261,12 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
             let is_risky = risky(&path);
             DOWNLOADS.with(|m| m.borrow_mut().insert(id, op.clone()));
             let send = {
-                let (a, url, path) = (a.clone(), url.clone(), path.clone());
+                let (a, l, url, path) = (a.clone(), l.clone(), url.clone(), path.clone());
                 move |op: &ICoreWebView2DownloadOperation, state: &'static str| {
                     let (mut rec, mut tot) = (0i64, 0i64);
                     let _ = op.BytesReceived(&mut rec);
                     let _ = op.TotalBytesToReceive(&mut tot);
-                    let _ = a.emit_to("main", "dl-progress", DlProgress { id, url: url.clone(), path: path.clone(), received: rec, total: tot, state, risky: is_risky });
+                    let _ = a.emit_to("main", "dl-progress", DlProgress { id, label: l.clone(), url: url.clone(), path: path.clone(), received: rec, total: tot, state, risky: is_risky });
                 }
             };
             send(&op, "progress");

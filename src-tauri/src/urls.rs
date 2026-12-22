@@ -73,6 +73,30 @@ pub fn resolve(input: &str, engine: &str) -> Url {
     search_url(engine, text)
 }
 
+/// Kopyalanan linkten yalnizca reklam ve takip kodlarini ayiklar. Linkin geri kalani harfi harfine ayni kalir.
+pub fn strip_tracking(link: &str) -> String {
+    let Ok(u) = Url::parse(link) else { return link.to_string() };
+    if !matches!(u.scheme(), "http" | "https") { return link.to_string(); }
+    let Some(q) = link.find('?').filter(|q| link.find('#').is_none_or(|h| *q < h)) else { return link.to_string() };
+    let end = link.find('#').unwrap_or(link.len());
+    let host = u.host_str().unwrap_or("").trim_start_matches("www.").to_string();
+    let on = |d: &str| host == d || host.ends_with(&format!(".{d}"));
+    let amazon = host.split('.').any(|p| p == "amazon");
+    let tracks = |pair: &str| {
+        let key = pair.split('=').next().unwrap_or("").to_ascii_lowercase();
+        const ALWAYS: &[&str] = &["fbclid", "gclid", "gclsrc", "gbraid", "wbraid", "dclid", "msclkid", "yclid", "ymclid", "ysclid", "ttclid", "twclid", "li_fat_id", "igshid", "igsh", "mc_eid", "mc_cid",
+            "_hsenc", "_hsmi", "mkt_tok", "vero_id", "oly_anon_id", "oly_enc_id", "srsltid", "_gl", "gad_source", "gad_campaignid", "epik", "wickedid", "mibextid", "ref_src", "ref_url", "__twitter_impression"];
+        key.starts_with("utm_") || ALWAYS.contains(&key.as_str())
+            || (on("youtube.com") || on("youtu.be")) && matches!(key.as_str(), "si" | "pp" | "feature")
+            || on("spotify.com") && matches!(key.as_str(), "si" | "nd")
+            || (on("x.com") || on("twitter.com")) && matches!(key.as_str(), "s" | "t") && u.path().contains("/status/")
+            || on("tiktok.com") && matches!(key.as_str(), "_r" | "_t" | "is_from_webapp" | "sender_device" | "is_copy_url")
+            || amazon && (key.starts_with("pd_rd_") || key.starts_with("pf_rd_") || matches!(key.as_str(), "ref_" | "crid" | "sprefix" | "qid"))
+    };
+    let kept: Vec<&str> = link[q + 1..end].split('&').filter(|p| !tracks(p)).collect();
+    if kept.is_empty() { format!("{}{}", &link[..q], &link[end..]) } else { format!("{}?{}{}", &link[..q], kept.join("&"), &link[end..]) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +122,20 @@ mod tests {
         assert!(!is_tab_safe(&Url::parse("file:///etc/passwd").unwrap()));
         assert!(!is_tab_safe(&Url::parse("javascript:alert(1)").unwrap()));
         assert!(!is_tab_safe(&Url::parse("data:text/html,hi").unwrap()));
+    }
+
+    #[test]
+    fn strips_tracking() {
+        let s = strip_tracking;
+        assert_eq!(s("https://a.com/x?utm_source=q&id=5&fbclid=z#b?utm_x=1"), "https://a.com/x?id=5#b?utm_x=1");
+        assert_eq!(s("https://a.com/x?utm_source=q#b"), "https://a.com/x#b");
+        assert_eq!(s("https://youtu.be/abc?si=1&t=42"), "https://youtu.be/abc?t=42");
+        assert_eq!(s("https://www.youtube.com/watch?v=abc&list=L&pp=x&si=2"), "https://www.youtube.com/watch?v=abc&list=L");
+        assert_eq!(s("https://x.com/a/status/1?s=20&t=zz"), "https://x.com/a/status/1");
+        assert_eq!(s("https://x.com/search?q=a&t=1"), "https://x.com/search?q=a&t=1");
+        assert_eq!(s("https://a.com/?s=20&t=5&si=1&q=a%20b+c&bos&"), "https://a.com/?s=20&t=5&si=1&q=a%20b+c&bos&");
+        assert_eq!(s("https://a.com/#x?fbclid=1"), "https://a.com/#x?fbclid=1");
+        assert_eq!(s("mailto:a@b.c?utm_source=1"), "mailto:a@b.c?utm_source=1");
+        assert_eq!(s("https://www.amazon.com.tr/dp/B0?ref_=x&th=1&pd_rd_w=2"), "https://www.amazon.com.tr/dp/B0?th=1");
     }
 }

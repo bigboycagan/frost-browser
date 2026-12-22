@@ -118,7 +118,7 @@ const SHORTCUT_SCRIPT: &str = r#"
   const post = (m) => { try { window.chrome.webview.postMessage(JSON.stringify(m)); } catch (_) {} };
   // Frost gorunumunde sag tik menusu ve link adres balonu (Edge'inkiler yerine). Sayfanin stilinden etkilenmesin diye gizli kok (shadow) icinde.
   let mx = 0, my = 0, mt = -1e9;
-  addEventListener("contextmenu", (e) => { mx = e.clientX; my = e.clientY; mt = performance.now(); }, true);
+  addEventListener("contextmenu", (e) => { mx = e.clientX; my = e.clientY; mt = performance.now(); mel = e.target; }, true);
   const css = ":host{all:initial}.m{position:fixed;z-index:2147483647;min-width:200px;max-width:320px;padding:5px;border-radius:10px;background:rgba(28,28,30,.97);border:1px solid rgba(255,255,255,.08);box-shadow:0 12px 40px rgba(0,0,0,.45);font:13px/1.2 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;color:rgba(255,255,255,.92)}.i{display:flex;justify-content:space-between;gap:16px;width:100%;padding:7px 10px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;text-align:left;cursor:default}.i:hover:not([disabled]){background:rgba(255,255,255,.1)}.i[disabled]{opacity:.38}.k{opacity:.45;font-size:12px}.s{height:1px;margin:4px 6px;background:rgba(255,255,255,.1)}.b{position:fixed;left:6px;bottom:6px;z-index:2147483647;max-width:60vw;padding:4px 9px;border-radius:7px;background:rgba(28,28,30,.94);color:rgba(255,255,255,.85);font:12px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}";
   let root = null;
   const ensure = () => {
@@ -130,19 +130,60 @@ const SHORTCUT_SCRIPT: &str = r#"
     return root;
   };
   let menuEl = null, menuId = 0;
-  const closeMenu = (cmd) => { if (!menuEl) return; menuEl.remove(); menuEl = null; post({ frost: "ctx", id: menuId, cmd }); };
+  const closeMenu = (cmd, more) => { if (!menuEl) return; menuEl.remove(); menuEl = null; post({ frost: "ctx", id: menuId, cmd, ...more }); };
+  // "Bu ogeyi gizle": tiklanan ogenin gorunur kutusu ve onu sonraki acilista da bulacak kisa CSS adresi
+  let mel = null, hideEl = null;
+  const hideTarget = (el) => {
+    if (!el || !el.getBoundingClientRect) return null;
+    el = el.ownerSVGElement || el;
+    const top = (x) => !x || x === document.body || x === document.documentElement;
+    // Sayfanin neredeyse tamami yanlislikla gizlenmesin
+    const huge = (x) => { const r = x.getBoundingClientRect(); return r.width > innerWidth * .8 && r.height > innerHeight * .8; };
+    if (top(el) || huge(el)) return null;
+    // Ayni kutuyu dolduran ya da icinde baska bir sey olmayan ust ogeye cikilir: geride bos kutu kalmasin
+    for (let up = el.parentElement; !top(up) && !huge(up); up = el.parentElement) {
+      const a = el.getBoundingClientRect(), b = up.getBoundingClientRect();
+      const alone = up.children.length === 1 && up.textContent.trim() === el.textContent.trim();
+      if (!alone && (b.width > a.width + 8 || b.height > a.height + 8)) break;
+      el = up;
+    }
+    return el;
+  };
+  const keep = (s) => s && s.length < 40 && !/\d{2,}|^(css|sc|jsx?)-|^(active|open|show|hover|focus|selected|visible)$/i.test(s);
+  const selectorOf = (el) => {
+    const count = (s) => { try { return document.querySelectorAll(s).length; } catch (_) { return 0; } };
+    let rest = "", exact = true;
+    for (let x = el; x && x !== document.body && x !== document.documentElement; x = x.parentElement) {
+      const tag = CSS.escape(x.localName), id = keep(x.id) ? '#' + CSS.escape(x.id) : "";
+      if (id && count(id + rest) === 1) return { sel: id + rest, path: exact ? "" : location.pathname };
+      const cls = tag + [...x.classList].filter(keep).slice(0, 3).map((c) => "." + CSS.escape(c)).join("");
+      if (cls !== tag && count(cls + rest) === 1) return { sel: cls + rest, path: exact ? "" : location.pathname };
+      const same = x.parentElement ? [...x.parentElement.children].filter((y) => y.localName === x.localName) : [x];
+      if (same.length > 1) exact = false; // sirasina gore bulunan oge yalnizca bu sayfada gizlenir
+      rest = " > " + tag + (same.length > 1 ? `:nth-of-type(${same.indexOf(x) + 1})` : "") + rest;
+    }
+    return { sel: "body" + rest, path: location.pathname };
+  };
+  let hideSheet = null;
+  Object.defineProperty(window, "__frostHide", { configurable: false, value: (list) => {
+    if (!hideSheet) hideSheet = new CSSStyleSheet();
+    while (hideSheet.cssRules.length) hideSheet.deleteRule(0);
+    for (const [path, sel] of list) if (!path || path === location.pathname) { try { hideSheet.insertRule(sel + "{display:none!important}"); } catch (_) {} }
+    if (!document.adoptedStyleSheets.includes(hideSheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, hideSheet];
+  } });
   Object.defineProperty(window, "__frostMenu", { configurable: false, value: (items, id, px, py) => {
     // Cerceve (iframe) icindeki sag tik ust sayfaya ulasmaz: konumu WebView2'den al
-    if (performance.now() - mt > 1000 && px >= 0) { mx = px / devicePixelRatio; my = py / devicePixelRatio; }
+    if (performance.now() - mt > 1000 && px >= 0) { mx = px / devicePixelRatio; my = py / devicePixelRatio; mel = document.elementFromPoint(mx, my); }
     if (menuEl) closeMenu(-1);
+    hideEl = hideTarget(mel || document.elementFromPoint(mx, my)); mel = null;
     const r = ensure(); menuId = id;
     const m = document.createElement("div"); m.className = "m";
     for (const it of items) {
       if (it.sep) { const s = document.createElement("div"); s.className = "s"; m.appendChild(s); continue; }
-      const b = document.createElement("button"); b.className = "i"; b.disabled = !it.on;
+      const b = document.createElement("button"); b.className = "i"; b.disabled = !it.on || (it.cmd === -101 && !hideEl);
       const l = document.createElement("span"); l.textContent = it.label; b.appendChild(l);
       if (it.kbd) { const k = document.createElement("span"); k.className = "k"; k.textContent = it.kbd; b.appendChild(k); }
-      b.addEventListener("click", (e) => { e.stopPropagation(); closeMenu(it.cmd); });
+      b.addEventListener("click", (e) => { e.stopPropagation(); closeMenu(it.cmd, it.cmd === -101 && hideEl ? selectorOf(hideEl) : null); });
       m.appendChild(b);
     }
     r.appendChild(m); menuEl = m;
@@ -233,7 +274,7 @@ fn popup_window(app: &AppHandle, url: &Url, features: tauri::webview::NewWindowF
     }
 }
 
-fn is_private(app: &AppHandle, label: &str) -> bool {
+pub fn is_private(app: &AppHandle, label: &str) -> bool {
     app.state::<AppState>().private.lock().map(|s| s.contains(label)).unwrap_or(true)
 }
 
@@ -462,7 +503,7 @@ pub mod win {
                         None
                     }
                     "ctx" => {
-                        if let (Some(id), Some(cmd)) = (v["id"].as_u64(), v["cmd"].as_i64()) { crate::webext::menu_select(id, cmd as i32); }
+                        if let (Some(id), Some(cmd)) = (v["id"].as_u64(), v["cmd"].as_i64()) { crate::webext::menu_pick(&app_m, &label_m, id, cmd as i32, &v); }
                         None
                     }
                     "popup" => v["url"].as_str().and_then(|u| Url::parse(u).ok()).filter(crate::urls::is_tab_safe).map(|u| u.to_string()),
@@ -563,6 +604,65 @@ pub mod win {
     /// Panel acikken sayfanin yerine konan goruntu (yalnizca bellekte)
     pub fn snapshot_jpeg(wv: &tauri::Webview, tx: std::sync::mpsc::Sender<Option<Vec<u8>>>) {
         snapshot(wv, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, move |img| { let _ = tx.send(img); });
+    }
+
+    /// Sayfa cevap veremezken (confirm gibi sorular) goruntuyu ekrandan alir. Frost onde degilse ya da sayfanin
+    /// ustunde baska bir pencere varsa alinmaz: baska programin goruntusu karismasin.
+    pub fn snapshot_screen(wv: &tauri::Webview, tx: std::sync::mpsc::Sender<Option<Vec<u8>>>) {
+        use windows::Win32::Foundation::{HWND, POINT, RECT};
+        use windows::Win32::Graphics::Gdi::*;
+        use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, GetWindowRect, IsWindowVisible, WindowFromPoint, GA_ROOT};
+        let _ = wv.with_webview(move |pw| unsafe {
+            let shot = || -> Option<Vec<u8>> {
+                let mut hwnd = HWND::default();
+                pw.controller().ParentWindow(&mut hwnd).ok()?;
+                let root = GetAncestor(hwnd, GA_ROOT);
+                if !IsWindowVisible(hwnd).as_bool() || GetForegroundWindow() != root { return None; }
+                let mut r = RECT::default();
+                GetWindowRect(hwnd, &mut r).ok()?;
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
+                if w < 8 || h < 8 || w > 16000 || h > 16000 { return None; }
+                const N: i32 = 8;
+                for i in 0..=N { for j in 0..=N {
+                    let p = POINT { x: r.left + 2 + (w - 5) * i / N, y: r.top + 2 + (h - 5) * j / N };
+                    if GetAncestor(WindowFromPoint(p), GA_ROOT) != root { return None; }
+                } }
+                let screen = GetDC(None);
+                let mem = CreateCompatibleDC(Some(screen));
+                let bmp = CreateCompatibleBitmap(screen, w, h);
+                let old = SelectObject(mem, bmp.into());
+                let copied = BitBlt(mem, 0, 0, w, h, Some(screen), r.left, r.top, SRCCOPY).is_ok();
+                SelectObject(mem, old);
+                let stride = (w as usize * 3).div_ceil(4) * 4;
+                let size = stride * h as usize;
+                let mut info = BITMAPINFO::default();
+                info.bmiHeader = BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: h, biPlanes: 1, biBitCount: 24, biCompression: BI_RGB.0, biSizeImage: size as u32, ..Default::default() };
+                // BMP dosyasi: 14 bayt dosya basligi, 40 bayt goruntu basligi, noktalar
+                let mut out = vec![0u8; 54 + size];
+                out[..2].copy_from_slice(b"BM");
+                out[2..6].copy_from_slice(&((54 + size) as u32).to_le_bytes());
+                out[10..14].copy_from_slice(&54u32.to_le_bytes());
+                std::ptr::copy_nonoverlapping(&info.bmiHeader as *const _ as *const u8, out.as_mut_ptr().add(14), 40);
+                let lines = if copied { GetDIBits(screen, bmp, 0, h as u32, Some(out.as_mut_ptr().add(54) as *mut _), &mut info, DIB_RGB_COLORS) } else { 0 };
+                let _ = DeleteObject(bmp.into());
+                let _ = DeleteDC(mem);
+                ReleaseDC(None, screen);
+                (lines == h).then_some(out)
+            };
+            let _ = tx.send(shot());
+        });
+    }
+
+    /// Onde Frost var ve kullanici bilgisayar basinda (ekran suresi icin)
+    pub fn in_use(app: &AppHandle, playing: bool) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        let Some(own) = tauri::Manager::get_window(app, "main").and_then(|w| w.hwnd().ok()) else { return false };
+        unsafe {
+            if GetForegroundWindow() != own { return false; }
+            let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+            playing || !GetLastInputInfo(&mut li).as_bool() || (windows::Win32::System::SystemInformation::GetTickCount()).wrapping_sub(li.dwTime) < 120_000
+        }
     }
 
     fn snapshot(wv: &tauri::Webview, format: COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT, then: impl FnOnce(Option<Vec<u8>>) + Send + 'static) {

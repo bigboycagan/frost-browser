@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{take_pwstr, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler,
-    GetCookiesCompletedHandler, NavigationCompletedEventHandler, ContextMenuRequestedEventHandler, ExecuteScriptCompletedHandler, GetProcessExtendedInfosCompletedHandler, ScriptDialogOpeningEventHandler, BasicAuthenticationRequestedEventHandler,  PermissionRequestedEventHandler, ProcessFailedEventHandler, StateChangedEventHandler};
+    GetCookiesCompletedHandler, NavigationCompletedEventHandler, ContextMenuRequestedEventHandler, ContentLoadingEventHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler, GetProcessExtendedInfosCompletedHandler, ScriptDialogOpeningEventHandler, BasicAuthenticationRequestedEventHandler,  PermissionRequestedEventHandler, ProcessFailedEventHandler, StateChangedEventHandler};
 use windows::core::{Interface, HSTRING, PWSTR};
 
 thread_local! {
@@ -67,11 +67,15 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
     if let Ok(st) = core.Settings() { let _ = st.SetIsStatusBarEnabled(false); }
     // Sag tik menusu: WebView2'nin kendi ogeleri (yapistir, yazim denetimi dahil) Frost gorunumunde cizilir
     if let Ok(c11) = core.cast::<ICoreWebView2_11>() {
+        let am = app.clone();
         let menu = ContextMenuRequestedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, args: Option<ICoreWebView2ContextMenuRequestedEventArgs>| {
             let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
             let list = args.MenuItems()?;
             let mut n = 0u32; list.Count(&mut n)?;
             let mut items = Vec::new();
+            let mut inspect = None;
+            let mut editable = windows::core::BOOL::default();
+            if let Ok(t) = args.ContextMenuTarget() { let _ = t.IsEditable(&mut editable); }
             for i in 0..n {
                 let Ok(it) = list.GetValueAtIndex(i) else { continue };
                 let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND::default(); let _ = it.Kind(&mut kind);
@@ -80,12 +84,19 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
                 let mut p = PWSTR::null(); let _ = it.Label(&mut p);
                 let label = take_pwstr(p).replace("&&", "\u{1}").replace('&', "").replace('\u{1}', "&");
                 let mut cmd = 0i32; let _ = it.CommandId(&mut cmd);
+                let mut p = PWSTR::null(); let _ = it.Name(&mut p);
+                match take_pwstr(p).as_str() { "copyLinkLocation" => cmd = COPY_LINK, "inspectElement" => inspect = Some(items.len()), _ => {} }
                 let mut en = windows::core::BOOL::default(); let _ = it.IsEnabled(&mut en);
                 let mut p = PWSTR::null(); let _ = it.ShortcutKeyDescription(&mut p);
                 items.push(serde_json::json!({ "label": label, "cmd": cmd, "on": en.as_bool(), "kbd": take_pwstr(p) }));
             }
             while items.last().is_some_and(|x| x.get("sep").is_some()) { items.pop(); }
             if items.is_empty() { return Ok(()) }
+            if !editable.as_bool() {
+                let en = am.state::<AppState>().db.lock().ok().and_then(|d| d.setting_str("lang")).as_deref() == Some("en");
+                let hide = serde_json::json!({ "label": if en { "Hide this element" } else { "Bu öğeyi gizle" }, "cmd": HIDE_ELEMENT, "on": true, "kbd": "" });
+                match inspect { Some(i) => items.insert(i, hide), None => { items.push(serde_json::json!({ "sep": true })); items.push(hide); } }
+            }
             args.SetHandled(true)?;
             let deferral = args.GetDeferral()?;
             let id = next_id();
@@ -200,6 +211,21 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
         let (a, l) = (app.clone(), label.clone());
         move |url: String, title: String| { let _ = a.emit_to("main", "tab-event", serde_json::json!({ "label": l, "kind": kind, "url": url, "title": title })); }
     };
+    // Gizlenen ogeler: sayfa cizilmeden once, garanti icin icerik hazir olunca bir daha
+    let ac = app.clone();
+    let loading = ContentLoadingEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, _| {
+        if let Some(c) = sender { apply_hidden(&c, &ac, None); }
+        Ok(())
+    }));
+    let _ = core.add_ContentLoading(&loading, &mut token);
+    if let Ok(c2) = core.cast::<ICoreWebView2_2>() {
+        let ac = app.clone();
+        let ready = DOMContentLoadedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, _| {
+            if let Some(c) = sender { apply_hidden(&c, &ac, None); }
+            Ok(())
+        }));
+        let _ = c2.add_DOMContentLoaded(&ready, &mut token);
+    }
     let (send, ah, lh) = (ev("source"), app.clone(), label.clone());
     let src = webview2_com::SourceChangedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, args: Option<ICoreWebView2SourceChangedEventArgs>| {
         let Some(core) = sender else { return Ok(()) };
@@ -212,6 +238,7 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
             if let Ok(d) = ah.state::<AppState>().db.lock() { let _ = d.history_add(&url, ""); }
         }
         send(url, String::new());
+        if !newdoc.as_bool() { apply_hidden(&core, &ah, None); }
         Ok(())
     }));
     let _ = core.add_SourceChanged(&src, &mut token);
@@ -486,6 +513,98 @@ pub fn menu_select(id: u64, cmd: i32) {
             }
         }
     });
+}
+
+/// Menudeki Frost ogeleri (WebView2'nin komut numaralari hep artidir; -1: menu kapandi)
+pub const COPY_LINK: i32 = -100;
+pub const HIDE_ELEMENT: i32 = -101;
+
+pub fn menu_pick(app: &AppHandle, label: &str, id: u64, cmd: i32, v: &serde_json::Value) {
+    // Menu gercekten acik degilse (sayfa kendisi yazmissa) hicbir sey yapilmaz
+    let Some(args) = MENUS.with(|m| m.borrow().get(&id).map(|(a, _)| a.clone())) else { return };
+    let link = unsafe { let mut p = PWSTR::null(); args.ContextMenuTarget().and_then(|t| t.LinkUri(&mut p)).map(|_| take_pwstr(p)) };
+    menu_select(id, if cmd >= 0 { cmd } else { -1 });
+    if cmd == COPY_LINK {
+        let Ok(link) = link else { return };
+        if let Err(e) = copy_text(app, &crate::urls::strip_tracking(&link)) { crate::diag::log(&format!("link kopyalanamadi: {e}")); }
+    } else if cmd == HIDE_ELEMENT {
+        let (Some(sel), Some(path)) = (v["sel"].as_str(), v["path"].as_str()) else { return };
+        if sel.is_empty() || sel.len() > 600 || path.len() > 2000 { return; }
+        let Some(wv) = app.get_webview(label) else { return };
+        let private = app.state::<AppState>().private.lock().map(|s| s.contains(label)).unwrap_or(true);
+        let (app, label, sel, path) = (app.clone(), label.to_string(), sel.to_string(), path.to_string());
+        let _ = wv.with_webview(move |pw| unsafe {
+            let Ok(core) = pw.controller().CoreWebView2() else { return };
+            let Some(origin) = origin_of(&core) else { return };
+            if private { return apply_hidden(&core, &app, Some((path, sel))); }
+            let id = app.state::<AppState>().db.lock().map_err(|e| e.to_string()).and_then(|d| d.hidden_add(&origin, &path, &sel));
+            apply_hidden(&core, &app, Some((path, sel)));
+            if let Ok(id) = id { let _ = app.emit_to("main", "page-msg", serde_json::json!({ "label": label, "kind": "hidden", "value": id.to_string() })); }
+        });
+    }
+}
+
+unsafe fn origin_of(core: &ICoreWebView2) -> Option<String> {
+    let mut p = PWSTR::null();
+    core.Source(&mut p).ok()?;
+    crate::passwords::origin_of(&take_pwstr(p))
+}
+
+/// Bu sitede gizlenen ogelerin listesini sayfaya verir (sayfa yalnizca kendi listesini gorur)
+unsafe fn apply_hidden(core: &ICoreWebView2, app: &AppHandle, extra: Option<(String, String)>) {
+    let Some(origin) = origin_of(core) else { return };
+    let mut list = app.state::<AppState>().db.lock().ok().and_then(|d| d.hidden_for(&origin).ok()).unwrap_or_default();
+    list.extend(extra);
+    if list.is_empty() { return; }
+    send_hidden(core, &list);
+}
+unsafe fn send_hidden(core: &ICoreWebView2, list: &[(String, String)]) {
+    let js = format!("window.__frostHide && window.__frostHide({})", serde_json::json!(list));
+    let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+    let _ = core.ExecuteScript(&HSTRING::from(js), &done);
+}
+/// Geri alinca acik sekmeler de guncellenir
+pub fn refresh_hidden(app: &AppHandle) {
+    for (l, wv) in app.webviews() {
+        if !l.starts_with("tab-") { continue; }
+        let app = app.clone();
+        let _ = wv.with_webview(move |pw| unsafe {
+            let Ok(core) = pw.controller().CoreWebView2() else { return };
+            let Some(origin) = origin_of(&core) else { return };
+            let list = app.state::<AppState>().db.lock().ok().and_then(|d| d.hidden_for(&origin).ok()).unwrap_or_default();
+            send_hidden(&core, &list);
+        });
+    }
+}
+
+/// Panoya metin yazar
+pub fn copy_text(app: &AppHandle, text: &str) -> Result<(), String> {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    let own = app.get_window("main").and_then(|w| w.hwnd().ok());
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        // Pano o an baska bir programda acik olabilir
+        let mut tries = 0;
+        while let Err(e) = OpenClipboard(own) {
+            tries += 1;
+            if tries == 10 { return Err(e.to_string()); }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let res = (|| {
+            EmptyClipboard()?;
+            let mem = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)?;
+            let p = GlobalLock(mem) as *mut u16;
+            if p.is_null() { let _ = GlobalFree(Some(mem)); return Err(windows::core::Error::from_thread()); }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
+            let _ = GlobalUnlock(mem);
+            if let Err(e) = SetClipboardData(windows::Win32::System::Ole::CF_UNICODETEXT.0 as u32, Some(HANDLE(mem.0))) { let _ = GlobalFree(Some(mem)); return Err(e); }
+            Ok(())
+        })();
+        let _ = CloseClipboard();
+        res.map_err(|e| e.to_string())
+    }
 }
 
 /// Betigi calistirir, metin sonucunu gonderir (metin degilse "none")

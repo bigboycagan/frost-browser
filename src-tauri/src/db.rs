@@ -53,7 +53,10 @@ impl Db {
              CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, visited_at INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS history_time ON history(visited_at DESC);
              CREATE TABLE IF NOT EXISTS downloads (id INTEGER PRIMARY KEY, url TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, finished_at INTEGER);
-             CREATE TABLE IF NOT EXISTS closed_tabs (id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL, closed_at INTEGER NOT NULL);",
+             CREATE TABLE IF NOT EXISTS closed_tabs (id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL, closed_at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS hidden (id INTEGER PRIMARY KEY, origin TEXT NOT NULL, path TEXT NOT NULL, selector TEXT NOT NULL, UNIQUE(origin, path, selector));
+             CREATE TABLE IF NOT EXISTS screen_time (day TEXT NOT NULL, host TEXT NOT NULL, secs INTEGER NOT NULL, PRIMARY KEY(day, host));
+             DELETE FROM screen_time WHERE day < date('now', '-60 day');",
         ).map_err(e)?;
         // Uygulama kapanirken yarim kalan indirmeler basarisiz sayilir
         conn.execute("UPDATE downloads SET status='failed' WHERE status='progress'", []).map_err(e)?;
@@ -168,6 +171,44 @@ impl Db {
     pub fn history_clear(&self) -> R<()> {
         self.conn.execute("DELETE FROM history", []).map_err(e)?;
         self.conn.execute("DELETE FROM closed_tabs", []).map_err(e)?;
+        self.screen_clear()
+    }
+
+    // ---------- Gizlenen ogeler (path bos: sitenin her sayfasinda) ----------
+    pub fn hidden_add(&self, origin: &str, path: &str, selector: &str) -> R<i64> {
+        let n: i64 = self.conn.query_row("SELECT COUNT(*) FROM hidden WHERE origin=?1", [origin], |r| r.get(0)).map_err(e)?;
+        if n >= 200 { return Err("Bu sitede çok fazla gizlenmiş öğe var".into()); }
+        self.conn.execute("INSERT OR IGNORE INTO hidden(origin, path, selector) VALUES(?1, ?2, ?3)", params![origin, path, selector]).map_err(e)?;
+        self.conn.query_row("SELECT id FROM hidden WHERE origin=?1 AND path=?2 AND selector=?3", params![origin, path, selector], |r| r.get(0)).map_err(e)
+    }
+    pub fn hidden_for(&self, origin: &str) -> R<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare("SELECT path, selector FROM hidden WHERE origin=?1").map_err(e)?;
+        let rows = stmt.query_map([origin], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?;
+        rows.collect::<Result<_, _>>().map_err(e)
+    }
+    pub fn hidden_sites(&self) -> R<Vec<(String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT origin, COUNT(*) FROM hidden GROUP BY origin ORDER BY origin").map_err(e)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?;
+        rows.collect::<Result<_, _>>().map_err(e)
+    }
+    /// Tek oge (geri al) ya da sitenin tamami (ayarlar)
+    pub fn hidden_remove(&self, id: Option<i64>, origin: Option<&str>) -> R<()> {
+        self.conn.execute("DELETE FROM hidden WHERE id=?1 OR origin=?2", params![id, origin]).map_err(e)?;
+        Ok(())
+    }
+
+    // ---------- Ekran suresi ----------
+    pub fn screen_add(&self, day: &str, host: &str, secs: i64) -> R<()> {
+        self.conn.execute("INSERT INTO screen_time(day, host, secs) VALUES(?1, ?2, ?3) ON CONFLICT(day, host) DO UPDATE SET secs=secs+excluded.secs", params![day, host, secs]).map_err(e)?;
+        Ok(())
+    }
+    pub fn screen_since(&self, day: &str) -> R<Vec<(String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT host, SUM(secs) AS s FROM screen_time WHERE day>=?1 GROUP BY host ORDER BY s DESC, host LIMIT 200").map_err(e)?;
+        let rows = stmt.query_map([day], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?;
+        rows.collect::<Result<_, _>>().map_err(e)
+    }
+    pub fn screen_clear(&self) -> R<()> {
+        self.conn.execute("DELETE FROM screen_time", []).map_err(e)?;
         Ok(())
     }
 
@@ -264,5 +305,26 @@ mod tests {
         for i in 0..30 { db.closed_push("t", &format!("https://x{i}.com/")).unwrap(); }
         assert_eq!(db.closed_list().unwrap().len(), 25);
         assert_eq!(db.closed_pop().unwrap().unwrap().url, "https://x29.com/");
+    }
+
+    #[test]
+    fn hidden_and_screen_time() {
+        let db = Db::memory().unwrap();
+        let a = db.hidden_add("https://a.com", "", "div.ad").unwrap();
+        assert_eq!(db.hidden_add("https://a.com", "", "div.ad").unwrap(), a);
+        db.hidden_add("https://b.com", "/x", "p").unwrap();
+        assert_eq!(db.hidden_sites().unwrap().len(), 2);
+        db.hidden_remove(Some(a), None).unwrap();
+        assert!(db.hidden_for("https://a.com").unwrap().is_empty());
+        db.hidden_remove(None, Some("https://b.com")).unwrap();
+        assert!(db.hidden_sites().unwrap().is_empty());
+
+        db.screen_add("2026-12-21", "a.com", 30).unwrap();
+        db.screen_add("2026-12-22", "a.com", 15).unwrap();
+        db.screen_add("2026-12-22", "b.com", 20).unwrap();
+        assert_eq!(db.screen_since("2026-12-22").unwrap(), vec![("b.com".to_string(), 20), ("a.com".to_string(), 15)]);
+        assert_eq!(db.screen_since("2026-12-16").unwrap()[0], ("a.com".to_string(), 45));
+        db.history_clear().unwrap();
+        assert!(db.screen_since("2000-01-01").unwrap().is_empty());
     }
 }

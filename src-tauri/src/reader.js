@@ -24,9 +24,11 @@
     :host { color-scheme: ${opts.light ? "light" : "dark"}; }
     .page { position: absolute; inset: 0; overflow-y: auto; outline: 0; background: ${opts.bg}; color: ${opts.fg}; scrollbar-width: thin;
       font: 18px/1.7 ${opts.font}; }
-    article { max-width: 680px; margin: 0 auto; padding: 72px 24px 120px; overflow-wrap: break-word; }
+    .page > article { max-width: 680px; margin: 0 auto; padding: 72px 24px 120px; overflow-wrap: break-word; }
+    article article, article > div { margin: 0; padding: 0; }
+    article > div > :first-child { margin-top: 0; }
     h1.t { font: 700 36px/1.18 ${opts.display}; letter-spacing: -0.022em; margin: 0 0 12px; text-wrap: balance; }
-    .by { font-size: 14px; color: ${opts.dim}; margin-bottom: 36px; }
+    article > .by { font-size: 14px; color: ${opts.dim}; margin-bottom: 36px; }
     h1, h2, h3, h4 { font-family: ${opts.display}; line-height: 1.3; letter-spacing: -0.012em; margin: 1.6em 0 .5em; }
     h1, h2 { font-size: 25px; } h3, h4 { font-size: 20px; }
     p, ul, ol, blockquote, pre, table, figure { margin: 0 0 1.15em; }

@@ -6,6 +6,8 @@ mod adblock;
 mod browser;
 mod db;
 mod diag;
+#[cfg(windows)]
+mod game;
 mod import;
 mod passwords;
 #[cfg(windows)]
@@ -104,6 +106,8 @@ fn settings_set(caller: Webview, state: State<'_, AppState>, key: String, value:
     if key == "perfMode" { browser::SIMPLE.store(value.as_str() == Some("sade"), std::sync::atomic::Ordering::Relaxed); }
     if key == "popupBlock" { adblock::POPUPS.store(value.as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed); }
     if key == "cookieBanners" { adblock::COOKIE_BANNERS.store(value.as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed); }
+    #[cfg(windows)]
+    if key == "gameMode" { game::ENABLED.store(value.as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed); }
     if key == "proxy" {
         if let Some(s) = value.as_str() {
             if !s.is_empty() && browser::parse_proxy(s).is_none() { return Err("Geçersiz proxy adresi".into()); }
@@ -262,7 +266,7 @@ async fn clear_data(caller: Webview, app: AppHandle, state: State<'_, AppState>,
     {
         webext::clear(&app, cache.unwrap_or(false), cookies);
         let d = db(&state)?;
-        if history { d.history_clear()?; }
+        if history { d.history_clear()?; if let Ok(mut b) = SCREEN.lock() { b.ms = 0; } }
         if downloads { d.downloads_clear()?; }
         Ok(())
     }
@@ -271,7 +275,7 @@ async fn clear_data(caller: Webview, app: AppHandle, state: State<'_, AppState>,
         let _ = cache;
         {
             let d = db(&state)?;
-            if history { d.history_clear()?; }
+            if history { d.history_clear()?; if let Ok(mut b) = SCREEN.lock() { b.ms = 0; } }
             if downloads { d.downloads_clear()?; }
         }
         if cookies {
@@ -393,19 +397,98 @@ async fn tab_state(caller: Webview, app: AppHandle, label: String) -> R<Option<s
 
 /// Gorunen sekmenin o anki goruntusu (JPEG). Diske yazilmaz.
 #[tauri::command]
-async fn tab_snapshot(caller: Webview, app: AppHandle, label: String) -> R<tauri::ipc::Response> {
+async fn tab_snapshot(caller: Webview, app: AppHandle, label: String, screen: Option<bool>) -> R<tauri::ipc::Response> {
     only_ui(&caller)?;
     #[cfg(windows)]
     {
         let wv = app.get_webview(&label).filter(|_| label.starts_with("tab-")).ok_or("Sekme bulunamadı")?;
         let (tx, rx) = std::sync::mpsc::channel();
-        browser::win::snapshot_jpeg(&wv, tx);
+        if screen == Some(true) { browser::win::snapshot_screen(&wv, tx) } else { browser::win::snapshot_jpeg(&wv, tx) }
         let img = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(400)))
             .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
         return img.map(tauri::ipc::Response::new).ok_or_else(|| "Görüntü alınamadı".to_string());
     }
     #[cfg(not(windows))]
-    { let _ = (app, label); Err("Yalnızca Windows".into()) }
+    { let _ = (app, label, screen); Err("Yalnızca Windows".into()) }
+}
+
+/// Linki takip kodlarindan arindirip panoya yazar
+#[tauri::command]
+fn copy_link(caller: Webview, app: AppHandle, url: String) -> R<()> {
+    only_ui(&caller)?;
+    let clean = urls::strip_tracking(&url);
+    #[cfg(windows)]
+    return webext::copy_text(&app, &clean);
+    #[cfg(not(windows))]
+    { let _ = (app, clean); Err("Yalnızca Windows".into()) }
+}
+
+#[tauri::command]
+fn hidden_sites(caller: Webview, state: State<'_, AppState>) -> R<Vec<(String, i64)>> {
+    only_ui(&caller)?;
+    db(&state)?.hidden_sites()
+}
+
+#[tauri::command]
+fn hidden_remove(caller: Webview, app: AppHandle, state: State<'_, AppState>, id: Option<i64>, origin: Option<String>) -> R<()> {
+    only_ui(&caller)?;
+    db(&state)?.hidden_remove(id, origin.as_deref())?;
+    #[cfg(windows)]
+    webext::refresh_hidden(&app);
+    #[cfg(not(windows))]
+    let _ = app;
+    Ok(())
+}
+
+// ---------- Ekran suresi: yalnizca bu bilgisayarda, gizli sekmeler hic sayilmaz ----------
+#[derive(Default)]
+struct ScreenBuf { last: Option<std::time::Instant>, day: String, host: String, ms: u128 }
+static SCREEN: std::sync::LazyLock<Mutex<ScreenBuf>> = std::sync::LazyLock::new(Default::default);
+
+fn screen_flush(app: &AppHandle) {
+    let Ok(mut b) = SCREEN.lock() else { return };
+    let secs = (b.ms / 1000) as i64;
+    if secs > 0 && !b.host.is_empty() {
+        if let Ok(d) = app.state::<AppState>().db.lock() { let _ = d.screen_add(&b.day, &b.host, secs); }
+    }
+    b.ms = 0;
+}
+fn valid_day(d: &str) -> bool { d.len() == 10 && d.chars().all(|c| c.is_ascii_digit() || c == '-') }
+
+/// Arayuz 15 saniyede bir ondeki sekmenin sitesini bildirir; Frost gercekten kullaniliyorsa sure eklenir
+#[tauri::command]
+fn screen_tick(caller: Webview, app: AppHandle, label: String, host: String, day: String, playing: bool) -> R<()> {
+    only_ui(&caller)?;
+    if host.is_empty() || host.len() > 253 || !valid_day(&day) || browser::is_private(&app, &label) { return Ok(()); }
+    let change = SCREEN.lock().map(|b| b.host != host || b.day != day || b.ms > 60_000).unwrap_or(false);
+    if change { screen_flush(&app); }
+    #[cfg(windows)]
+    let used = browser::win::in_use(&app, playing);
+    #[cfg(not(windows))]
+    let used = { let _ = playing; true };
+    if let Ok(mut b) = SCREEN.lock() {
+        let now = std::time::Instant::now();
+        // Bilgisayar uykudan donunce arada gecen sure sayilmaz
+        let ms = b.last.map_or(15_000, |t| now.duration_since(t).as_millis()).min(16_000);
+        b.last = Some(now);
+        if used { b.host = host; b.day = day; b.ms += ms; }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn screen_get(caller: Webview, app: AppHandle, state: State<'_, AppState>, day: String) -> R<Vec<(String, i64)>> {
+    only_ui(&caller)?;
+    if !valid_day(&day) { return Err("Geçersiz gün".into()); }
+    screen_flush(&app);
+    db(&state)?.screen_since(&day)
+}
+
+#[tauri::command]
+fn screen_clear(caller: Webview, state: State<'_, AppState>) -> R<()> {
+    only_ui(&caller)?;
+    if let Ok(mut b) = SCREEN.lock() { b.ms = 0; }
+    db(&state)?.screen_clear()
 }
 
 /// Sayfada betik calistirir ve sonucunu metin olarak dondurur. "gesture": site bunu kullanici tiklamasi sayar (kucuk video penceresi sart kosar)
@@ -700,6 +783,8 @@ fn main() {
             browser::SIMPLE.store(database.setting_str("perfMode").as_deref() == Some("sade"), std::sync::atomic::Ordering::Relaxed);
             if let Some(on) = database.setting("popupBlock").and_then(|v| v.as_bool()) { adblock::POPUPS.store(on, std::sync::atomic::Ordering::Relaxed); }
             if let Some(on) = database.setting("cookieBanners").and_then(|v| v.as_bool()) { adblock::COOKIE_BANNERS.store(on, std::sync::atomic::Ordering::Relaxed); }
+            #[cfg(windows)]
+            game::ENABLED.store(database.setting("gameMode").and_then(|v| v.as_bool()).unwrap_or(true), std::sync::atomic::Ordering::Relaxed);
             app.manage(AppState { db: Mutex::new(database), private: Mutex::new(HashSet::new()) });
             let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
                 .additional_browser_args(browser::BROWSER_ARGS);
@@ -707,17 +792,19 @@ fn main() {
             let main = main.build()?;
             // Arayuz basit bir sayfa: WebView2'den onbelleklerini kucuk tutmasini iste (gorunurken de gecerli)
             browser::low_memory_ui(main.as_ref());
+            #[cfg(windows)]
+            game::start(app.handle());
             Ok(())
         })
         // Ana pencere kapaninca acik kalan giris pencereleri Frost'u arka planda yasatmasin
-        .on_window_event(|w, e| if w.label() == "main" && matches!(e, tauri::WindowEvent::Destroyed) { w.app_handle().exit(0); })
+        .on_window_event(|w, e| if w.label() == "main" && matches!(e, tauri::WindowEvent::Destroyed) { screen_flush(w.app_handle()); w.app_handle().exit(0); })
         .invoke_handler(tauri::generate_handler![
             tab_create, tab_navigate, resolve_input, tab_action, tab_show, tab_close, tab_zoom,
             settings_get, settings_set, pick_download_dir,
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
             downloads_list, download_open, clear_data, import_detect, import_run,
-            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, diag_open, tab_state, tab_pip, tab_reader, tab_snapshot, tab_scroll, tab_memory, tab_capture, open_path
+            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, diag_open, tab_state, tab_pip, tab_reader, tab_snapshot, copy_link, hidden_sites, hidden_remove, screen_tick, screen_get, screen_clear, tab_scroll, tab_memory, tab_capture, open_path
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

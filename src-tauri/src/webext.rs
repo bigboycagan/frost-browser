@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{take_pwstr, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler,
-    GetCookiesCompletedHandler, NavigationCompletedEventHandler, ContextMenuRequestedEventHandler, ContentLoadingEventHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler, GetProcessExtendedInfosCompletedHandler, ScriptDialogOpeningEventHandler, BasicAuthenticationRequestedEventHandler,  PermissionRequestedEventHandler, ProcessFailedEventHandler, StateChangedEventHandler};
+    GetCookiesCompletedHandler, NavigationCompletedEventHandler, ContextMenuRequestedEventHandler, ContentLoadingEventHandler, NavigationStartingEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler, GetProcessExtendedInfosCompletedHandler, ScriptDialogOpeningEventHandler, BasicAuthenticationRequestedEventHandler,  PermissionRequestedEventHandler, ProcessFailedEventHandler, StateChangedEventHandler};
 use windows::core::{Interface, HSTRING, PWSTR};
 
 thread_local! {
@@ -20,6 +20,8 @@ thread_local! {
     static AUTHS: RefCell<HashMap<u64, (ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
     // Kaydedilmeyi bekleyen sifre arayuze hic gonderilmez, burada bekler
     static MENUS: RefCell<HashMap<u64, (ICoreWebView2ContextMenuRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
+    // Sekme basina kayitli "gizlenen ogeler" betigi: sayfa ilk kareyi cizmeden calisir
+    static HIDDEN: RefCell<HashMap<String, HiddenScript>> = RefCell::new(HashMap::new());
     static PW_OFFERS: RefCell<HashMap<u64, (String, String, String)>> = RefCell::new(HashMap::new());
 }
 fn next_id() -> u64 { NEXT.with(|n| { let v = n.get(); n.set(v + 1); v }) }
@@ -212,6 +214,15 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
         move |url: String, title: String| { let _ = a.emit_to("main", "tab-event", serde_json::json!({ "label": l, "kind": kind, "url": url, "title": title })); }
     };
     // Gizlenen ogeler: sayfa cizilmeden once, garanti icin icerik hazir olunca bir daha
+    let (ac, lc) = (app.clone(), label.clone());
+    let starting = NavigationStartingEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, args: Option<ICoreWebView2NavigationStartingEventArgs>| {
+        if let (Some(c), Some(args)) = (sender, args) {
+            let mut p = PWSTR::null(); args.Uri(&mut p)?;
+            prepare_hidden(&c, &ac, &lc, crate::passwords::origin_of(&take_pwstr(p)));
+        }
+        Ok(())
+    }));
+    let _ = core.add_NavigationStarting(&starting, &mut token);
     let ac = app.clone();
     let loading = ContentLoadingEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, _| {
         if let Some(c) = sender { apply_hidden(&c, &ac, None); }
@@ -538,6 +549,7 @@ pub fn menu_pick(app: &AppHandle, label: &str, id: u64, cmd: i32, v: &serde_json
             let Some(origin) = origin_of(&core) else { return };
             if private { return apply_hidden(&core, &app, Some((path, sel))); }
             let id = app.state::<AppState>().db.lock().map_err(|e| e.to_string()).and_then(|d| d.hidden_add(&origin, &path, &sel));
+            prepare_hidden(&core, &app, &label, Some(origin));
             apply_hidden(&core, &app, Some((path, sel)));
             if let Ok(id) = id { let _ = app.emit_to("main", "page-msg", serde_json::json!({ "label": label, "kind": "hidden", "value": id.to_string() })); }
         });
@@ -563,6 +575,29 @@ unsafe fn send_hidden(core: &ICoreWebView2, list: &[(String, String)]) {
     let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
     let _ = core.ExecuteScript(&HSTRING::from(js), &done);
 }
+struct HiddenScript { seq: u64, origin: String, list: Vec<(String, String)>, script: Option<String> }
+
+/// Gidilen sitenin gizlenen ogelerini belge betigi olarak kaydeder, onceki sitenin betigini kaldirir.
+/// Kaydi olmayan sitede hicbir sey yapmaz.
+unsafe fn prepare_hidden(core: &ICoreWebView2, app: &AppHandle, label: &str, origin: Option<String>) {
+    let list = origin.as_deref().and_then(|o| app.state::<AppState>().db.lock().ok()?.hidden_for(o).ok()).unwrap_or_default();
+    let origin = origin.unwrap_or_default();
+    let same = HIDDEN.with(|m| m.borrow().get(label).map_or(list.is_empty(), |h| h.origin == origin && h.list == list));
+    if same { return; }
+    if let Some(id) = HIDDEN.with(|m| m.borrow_mut().remove(label)).and_then(|h| h.script) { let _ = core.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id)); }
+    if list.is_empty() { return; }
+    let js = format!("location.origin === {} && window.__frostHide && window.__frostHide({})", serde_json::json!(origin), serde_json::json!(list));
+    let seq = next_id();
+    HIDDEN.with(|m| m.borrow_mut().insert(label.to_string(), HiddenScript { seq, origin, list, script: None }));
+    let (label, c) = (label.to_string(), core.clone());
+    let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |err, id| {
+        if err.is_err() { return Ok(()) }
+        let kept = HIDDEN.with(|m| match m.borrow_mut().get_mut(&label) { Some(h) if h.seq == seq => { h.script = Some(id.clone()); true } _ => false });
+        if !kept { let _ = c.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id)); } // bu arada baska siteye gecildi
+        Ok(())
+    }));
+    let _ = core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(js), &done);
+}
 /// Geri alinca acik sekmeler de guncellenir
 pub fn refresh_hidden(app: &AppHandle) {
     for (l, wv) in app.webviews() {
@@ -573,6 +608,7 @@ pub fn refresh_hidden(app: &AppHandle) {
             let Some(origin) = origin_of(&core) else { return };
             let list = app.state::<AppState>().db.lock().ok().and_then(|d| d.hidden_for(&origin).ok()).unwrap_or_default();
             send_hidden(&core, &list);
+            prepare_hidden(&core, &app, &l, Some(origin));
         });
     }
 }

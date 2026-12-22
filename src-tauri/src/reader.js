@@ -21,8 +21,7 @@
   const root = host.attachShadow({ mode: "closed" });
   const css = new CSSStyleSheet();
   css.replaceSync(`
-    :host { color-scheme: ${opts.light ? "light" : "dark"}; }
-    .page { position: absolute; inset: 0; overflow-y: auto; outline: 0; background: ${opts.bg}; color: ${opts.fg}; scrollbar-width: thin;
+    .page { color-scheme: ${opts.light ? "light" : "dark"}; position: absolute; inset: 0; overflow-y: auto; outline: 0; background: ${opts.bg}; color: ${opts.fg}; scrollbar-width: thin;
       font: 18px/1.7 ${opts.font}; }
     .page > article { max-width: 680px; margin: 0 auto; padding: 72px 24px 120px; overflow-wrap: break-word; }
     article article, article > div { margin: 0; padding: 0; }

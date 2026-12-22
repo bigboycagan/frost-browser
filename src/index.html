@@ -413,6 +413,8 @@ body.web-on .toasts .toast { max-width: 420px; }
 /* Bulaniklik yalnizca cam temada: diger temalarda yuzeyler zaten opak, gorunmeyen blur her karede ekran kartini yorar */
 [data-glass="1"] :is(.palette, .menu, .toast) { background: var(--menu); }
 [data-glass="1"] :is(.palette, .menu, .toast) { backdrop-filter: blur(24px) saturate(180%); }
+/* Beyaz bir sayfanin ustunde de soluk yazilar okunsun */
+[data-glass="1"]:not([data-theme="acik"]) :is(.palette, .menu, .toast) { --menu: rgba(40, 40, 44, 0.74); --label-2: rgba(235, 235, 245, 0.78); --label-3: rgba(235, 235, 245, 0.64); backdrop-filter: blur(24px) saturate(180%) brightness(.7); }
 
 /* ---------------- Tam ekran ---------------- */
 body.fullscreen .sidebar, body.fullscreen .toolbar, body.fullscreen .tabstrip { display: none; }
@@ -1317,7 +1319,11 @@ async function closeTab(id) {
   if (split && (split.a === id || split.b === id)) split = null;
   if (w.active >= w.tabs.length) w.active = Math.max(0, w.tabs.length - 1);
   else if (i < w.active) w.active--;
-  if (tab.created) closeView(tab.label);
+  // Sayfayi yok etmek agir: once gizlenir ve sesi kesilir, liste animasyonu bitince kapanir
+  if (tab.created && !dlActive(tab.label)) {
+    invoke("tab_action", { label: tab.label, action: "hush" }).catch(() => {});
+    setTimeout(() => closeView(tab.label), w === ws() ? 260 : 0);
+  } else if (tab.created) closeView(tab.label);
   if (w === ws()) {
     const v = views.get(id);
     if (v) { views.delete(id); v.el.style.pointerEvents = "none"; v.o.to(0, { response: 0.2 }); setTimeout(() => v.el.remove(), 300); }
@@ -1912,7 +1918,9 @@ window.addEventListener("resize", () => syncView());
 
 /* Bir ekran (menu, komut paneli) web sayfasinin ustune acilacaksa sayfa gecici olarak gizlenir */
 /* Donen soz: sayfa gizlendi, panel gorunebilir (en cok 300 ms beklenir) */
-function pushOverlay() { overlayCount++; return Promise.race([syncView(), new Promise((r) => setTimeout(r, 300))]); }
+// Sayfa gizlendikten sonraki ilk kare agir olabilir: panel animasyonu ondan sonra baslar
+const settle = () => new Promise((r) => { setTimeout(r, 60); requestAnimationFrame(() => setTimeout(r, 0)); });
+function pushOverlay() { overlayCount++; return Promise.race([syncView(), new Promise((r) => setTimeout(r, 300))]).then(settle); }
 function popOverlay() { overlayCount = Math.max(0, overlayCount - 1); syncView(); }
 
 /* ---------------- Gezinme ---------------- */

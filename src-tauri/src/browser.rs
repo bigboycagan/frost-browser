@@ -178,6 +178,7 @@ const SHORTCUT_SCRIPT: &str = r#"
     hideEl = hideTarget(mel || document.elementFromPoint(mx, my)); mel = null;
     const r = ensure(); menuId = id;
     const m = document.createElement("div"); m.className = "m";
+    m.addEventListener("mousedown", (e) => e.preventDefault()); // odak yazi kutusunda kalsin: Kopyala/Kes/Yapistir ona uygulanir
     for (const it of items) {
       if (it.sep) { const s = document.createElement("div"); s.className = "s"; m.appendChild(s); continue; }
       const b = document.createElement("button"); b.className = "i"; b.disabled = !it.on || (it.cmd === -101 && !hideEl);

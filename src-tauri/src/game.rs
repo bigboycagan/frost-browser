@@ -65,8 +65,8 @@ unsafe fn is_game(hwnd: HWND) -> bool {
     let path = path_of(pid_of(hwnd));
     let d3d = SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN);
     let fills = fills_monitor(hwnd);
-    let listed = fills && path.as_deref().is_some_and(|p| windows_knows(p));
-    looks_like_game(path.as_deref(), listed, fills, d3d)
+    let known = path.as_deref().is_some_and(|p| windows_knows(p));
+    looks_like_game(path.as_deref(), known, fills, d3d)
 }
 
 unsafe fn path_of(pid: u32) -> Option<String> {
@@ -106,7 +106,7 @@ unsafe fn windows_knows(path: &str) -> bool {
 }
 
 /// Tam ekran video, sunum, kod duzenleyici ya da oyun magazasi oyun sayilmaz
-fn looks_like_game(path: Option<&str>, listed: bool, fills: bool, d3d: bool) -> bool {
+fn looks_like_game(path: Option<&str>, known: bool, fills: bool, d3d: bool) -> bool {
     let Some(path) = path else { return d3d };
     let p = path.to_lowercase().replace('/', "\\");
     let exe = p.rsplit('\\').next().unwrap_or("");
@@ -119,11 +119,13 @@ fn looks_like_game(path: Option<&str>, listed: bool, fills: bool, d3d: bool) -> 
         "eadesktop.exe", "ealauncher.exe", "ubisoftconnect.exe", "upc.exe", "galaxyclient.exe", "minecraftlauncher.exe", "robloxplayerlauncher.exe", "gamebar.exe", "xboxpcapp.exe", "lockapp.exe", "mstsc.exe", "vmconnect.exe",
     ];
     if NOT.contains(&exe) || exe.contains("setup") || exe.contains("install") || exe.contains("launcher") { return false; }
-    const DIRS: &[&str] = &["\\steamapps\\common\\", "\\riot games\\", "\\epic games\\", "\\xboxgames\\", "\\roblox\\versions\\", "\\gog galaxy\\games\\", "\\gog games\\",
+    const DIRS: &[&str] = &["\\riot games\\", "\\epic games\\", "\\xboxgames\\", "\\roblox\\versions\\", "\\gog galaxy\\games\\", "\\gog games\\",
         "\\ubisoft game launcher\\games\\", "\\ea games\\", "\\origin games\\", "\\rockstar games\\", "\\amazon games\\library\\"];
     // Minecraft oyunu Java ile acilir
     let minecraft = exe == "javaw.exe" && ["minecraft", "4297127d64ec6", "tlauncher", "prismlauncher", "curseforge", "lunarclient", "\\.lunar", "badlion", "modrinth"].iter().any(|k| p.contains(k));
-    minecraft || d3d || listed || DIRS.iter().any(|d| p.contains(d)) || (fills && exe == "minecraft.windows.exe")
+    // Steam'de oyun olmayan programlar da satilir: pencere modundaysa Windows da oyun diye taniyor olmali
+    let steam = p.contains("\\steamapps\\common\\") && (fills || known);
+    minecraft || d3d || steam || (known && fills) || DIRS.iter().any(|d| p.contains(d)) || (fills && exe == "minecraft.windows.exe")
 }
 
 #[cfg(test)]
@@ -131,7 +133,9 @@ mod tests {
     use super::looks_like_game as g;
     #[test]
     fn recognises_games() {
-        assert!(g(Some(r"D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe"), false, false, false));
+        assert!(g(Some(r"D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe"), false, true, false));
+        assert!(g(Some(r"D:\SteamLibrary\steamapps\common\Oyun\oyun.exe"), true, false, false));
+        assert!(!g(Some(r"D:\SteamLibrary\steamapps\common\Soundpad\Soundpad.exe"), false, false, false));
         assert!(g(Some(r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe"), false, false, false));
         assert!(g(Some(r"C:\Users\a\AppData\Local\Roblox\Versions\version-1\RobloxPlayerBeta.exe"), false, false, false));
         assert!(g(Some(r"C:\Users\a\AppData\Roaming\.minecraft\runtime\java-runtime-gamma\bin\javaw.exe"), false, false, false));

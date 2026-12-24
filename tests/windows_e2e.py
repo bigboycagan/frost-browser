@@ -1,6 +1,6 @@
 """Frost'u gercek Windows'ta acar ve gercek fareyle dener (GitHub Actions).
 Kullanim: python windows_e2e.py <FrostBrowser.exe> <eski surumlu FrostBrowser.exe>"""
-import ctypes, ctypes.wintypes as wt, http.server, json, os, subprocess, sys, threading, time, urllib.request
+import base64, ctypes, ctypes.wintypes as wt, http.server, io, json, os, subprocess, sys, threading, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from PIL import ImageGrab
@@ -17,7 +17,10 @@ fails = []
 def ok(name, cond, extra=""):
     print(("ok   " if cond else "FAIL ") + name, extra, flush=True)
     if not cond: fails.append(name)
-def shot(name): ImageGrab.grab(all_screens=True).save(OUT / f"{name}.png")
+def shot(name):
+    img = ImageGrab.grab(all_screens=True); img.save(OUT / f"{name}.png")
+    buf = io.BytesIO(); img.convert("RGB").save(buf, "JPEG", quality=60)
+    print(f"IMG {name} {base64.b64encode(buf.getvalue()).decode()}", flush=True)
 def until(fn, secs=15):
     end = time.time() + secs
     while time.time() < end:
@@ -67,7 +70,10 @@ def start(exe, port):
     env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}"}
     p = subprocess.Popen([exe], env=env)
     ready = until(lambda: urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2).read(), 60)
-    if not ready: shot("acilmadi"); sys.exit("Frost acilmadi")
+    if not ready:
+        shot("acilmadi")
+        print("cikis:", p.poll(), subprocess.run(["powershell", "-c", "Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\" | select -First 2 -Expand CommandLine"], capture_output=True, text=True).stdout)
+        os._exit(1)
     return p
 
 with sync_playwright() as pw:

@@ -11,7 +11,16 @@ use tauri_plugin_opener::OpenerExt;
 /// Tum WebView2'ler (arayuz ve sekmeler) ayni argumanlarla baslamali, yoksa ortam paylasilamaz.
 /// Bellek icin: hazirda bekleyen yedek islem, geri-ileri onbellegi ve Edge'in arka plan ozellikleri kapali;
 /// ayni sitenin sekmeleri tek islemi paylasir. Site yalitimi ve SmartScreen acik kalir.
-pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess,BackForwardCache,Translate,msEdgeTranslate,OptimizationHints,MediaRouter,AutofillServerCommunication --process-per-site";
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess,BackForwardCache,Translate,msEdgeTranslate,OptimizationHints,MediaRouter,AutofillServerCommunication --process-per-site";
+
+pub fn browser_args() -> String {
+    // Yalnizca gelistirme derlemesinde: test betigi (tests/windows_e2e.py) sayfalara baglanabilsin
+    #[cfg(debug_assertions)]
+    if let Ok(port) = std::env::var("FROST_TEST_PORT") {
+        if port.parse::<u16>().is_ok() { return format!("{BROWSER_ARGS} --remote-debugging-port={port}"); }
+    }
+    BROWSER_ARGS.to_string()
+}
 
 /// YouTube'un video ici reklamlari ayni sunucudan geldigi icin alan adi listesiyle engellenemez.
 /// Bu betik reklam basladiginda videoyu sessize alip sonuna sarar, "Atla" dugmesine basar ve reklam kutularini gizler.
@@ -310,7 +319,7 @@ pub fn create(app: &AppHandle, ui: &str, label: &str, url: &str, private: bool, 
     let (a3, l3) = (app.clone(), l.clone());
     let (a4, l4) = (app.clone(), l.clone());
 
-    let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url)).additional_browser_args(BROWSER_ARGS);
+    let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url)).additional_browser_args(&browser_args());
     if crate::adblock::enabled() { builder = builder.initialization_script(YT_SCRIPT); }
     if !SIMPLE.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(EXTRAS_SCRIPT); }
     if crate::adblock::POPUPS.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(crate::adblock::POPUP_SCRIPT); }

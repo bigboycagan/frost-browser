@@ -841,7 +841,7 @@ fn main() {
             game::ENABLED.store(database.setting("gameMode").and_then(|v| v.as_bool()).unwrap_or(true), std::sync::atomic::Ordering::Relaxed);
             app.manage(AppState { db: Mutex::new(database), private: Mutex::new(HashSet::new()) });
             let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
-                .additional_browser_args(browser::BROWSER_ARGS);
+                .additional_browser_args(&browser::browser_args());
             if let Some(p) = proxy { main = main.proxy_url(p); }
             let main = main.build()?;
             // Arayuz basit bir sayfa: WebView2'den onbelleklerini kucuk tutmasini iste (gorunurken de gecerli)

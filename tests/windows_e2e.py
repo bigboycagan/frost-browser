@@ -67,12 +67,12 @@ def drag(a, b, name=None):
     mouse(4)
 
 def start(exe, port):
-    env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}"}
+    env = {**os.environ, "FROST_TEST_PORT": str(port)}
     p = subprocess.Popen([exe], env=env)
     ready = until(lambda: urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2).read(), 60)
     if not ready:
         shot("acilmadi")
-        print("cikis:", p.poll(), subprocess.run(["powershell", "-c", "Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\" | select -First 2 -Expand CommandLine"], capture_output=True, text=True).stdout)
+        print("cikis:", p.poll(), subprocess.run(["powershell", "-c", "Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\" | select -First 2 -Expand CommandLine"], capture_output=True, text=True).stdout, flush=True)
         os._exit(1)
     return p
 

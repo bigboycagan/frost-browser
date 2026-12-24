@@ -201,7 +201,7 @@ pub fn open(app: &AppHandle, from: Option<&Window>, payload: Option<Value>, curs
     conf.visible = false;
     if let (Some(p), Ok(mut m)) = (payload, BOOT.lock()) { m.insert(label.clone(), p); }
     let mut b = tauri::WebviewWindowBuilder::from_config(app, &conf).map_err(|e| e.to_string())?
-        .additional_browser_args(crate::browser::BROWSER_ARGS);
+        .additional_browser_args(&crate::browser::browser_args());
     if let Some(Some(p)) = crate::browser::PROXY.get() { b = b.proxy_url(p.clone()); }
     let w = b.build().map_err(|e| { if let Ok(mut m) = BOOT.lock() { m.remove(&label); } format!("Pencere açılamadı: {e}") })?;
     crate::browser::low_memory_ui(w.as_ref());

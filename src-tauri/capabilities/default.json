@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-capability",
-  "description": "Yalnizca Frost arayuzu (main). Sekmelerde acilan siteler hicbir izin almaz.",
+  "description": "Yalnizca Frost arayuzu (main ve win-*). Sekmelerde acilan siteler hicbir izin almaz.",
   "webviews": [
-    "main"
+    "main",
+    "win-*"
   ],
   "permissions": [
     "core:default",

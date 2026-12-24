@@ -21,7 +21,8 @@ pub struct Download {
     pub id: i64,
     pub url: String,
     pub path: String,
-    pub status: String, // "progress" | "done" | "failed"
+    pub status: String, // "progress" | "done" | "failed" | "canceled"
+    pub size: i64,
     pub created_at: i64,
     pub finished_at: Option<i64>,
 }
@@ -58,9 +59,9 @@ impl Db {
              CREATE TABLE IF NOT EXISTS screen_time (day TEXT NOT NULL, host TEXT NOT NULL, secs INTEGER NOT NULL, PRIMARY KEY(day, host));
              DELETE FROM screen_time WHERE day < date('now', '-60 day');",
         ).map_err(e)?;
-        // Uygulama kapanirken yarim kalan indirmeler basarisiz sayilir
-        conn.execute("UPDATE downloads SET status='failed' WHERE status='progress'", []).map_err(e)?;
         crate::passwords::init(&conn)?;
+        // 0.10.0: dosya boyutu (sutun zaten varsa hata yok sayilir)
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN size INTEGER NOT NULL DEFAULT 0", []);
         // Frost kapanirken yarim kalan indirmeler sonsuza dek "indiriliyor" gorunmesin
         conn.execute("UPDATE downloads SET status='failed' WHERE status='progress'", []).map_err(e)?;
         Ok(Self { conn })
@@ -213,36 +214,26 @@ impl Db {
     }
 
     // ---------- Indirmeler ----------
-    pub fn download_start(&self, url: &str, path: &str) -> R<Download> {
-        let created_at = now_ms();
-        self.conn.execute(
-            "INSERT INTO downloads(url, path, status, created_at) VALUES(?1, ?2, 'progress', ?3)",
-            params![url, path, created_at],
-        ).map_err(e)?;
-        Ok(Download { id: self.conn.last_insert_rowid(), url: url.into(), path: path.into(), status: "progress".into(), created_at, finished_at: None })
+    pub fn download_start(&self, url: &str, path: &str) -> R<i64> {
+        self.conn.execute("INSERT INTO downloads(url, path, status, created_at) VALUES(?1, ?2, 'progress', ?3)", params![url, path, now_ms()]).map_err(e)?;
+        Ok(self.conn.last_insert_rowid())
     }
-    pub fn download_finish(&self, url: &str, path: Option<&str>, success: bool) -> R<Option<Download>> {
-        let id: Option<i64> = self.conn.query_row(
-            "SELECT id FROM downloads WHERE url=?1 AND status='progress' ORDER BY id DESC LIMIT 1", [url], |r| r.get(0),
-        ).optional().map_err(e)?;
-        let Some(id) = id else { return Ok(None) };
-        let status = if success { "done" } else { "failed" };
-        self.conn.execute(
-            "UPDATE downloads SET status=?1, finished_at=?2, path=COALESCE(?3, path) WHERE id=?4",
-            params![status, now_ms(), path, id],
-        ).map_err(e)?;
-        self.download(id)
+    pub fn download_finish(&self, id: i64, status: &str, size: i64) -> R<()> {
+        self.conn.execute("UPDATE downloads SET status=?1, finished_at=?2, size=?3 WHERE id=?4", params![status, now_ms(), size, id]).map_err(e)?;
+        Ok(())
     }
     pub fn download(&self, id: i64) -> R<Option<Download>> {
-        self.conn.query_row(
-            "SELECT id, url, path, status, created_at, finished_at FROM downloads WHERE id=?1", [id],
-            |r| Ok(Download { id: r.get(0)?, url: r.get(1)?, path: r.get(2)?, status: r.get(3)?, created_at: r.get(4)?, finished_at: r.get(5)? }),
-        ).optional().map_err(e)
+        Ok(self.download_rows("WHERE id=?1", id)?.pop())
     }
-    pub fn downloads(&self) -> R<Vec<Download>> {
-        let mut stmt = self.conn.prepare("SELECT id, url, path, status, created_at, finished_at FROM downloads ORDER BY id DESC LIMIT 200").map_err(e)?;
-        let rows = stmt.query_map([], |r| Ok(Download { id: r.get(0)?, url: r.get(1)?, path: r.get(2)?, status: r.get(3)?, created_at: r.get(4)?, finished_at: r.get(5)? })).map_err(e)?;
+    pub fn downloads(&self) -> R<Vec<Download>> { self.download_rows("WHERE ?1=?1 ORDER BY id DESC LIMIT 500", 0) }
+    fn download_rows(&self, tail: &str, arg: i64) -> R<Vec<Download>> {
+        let mut stmt = self.conn.prepare(&format!("SELECT id, url, path, status, size, created_at, finished_at FROM downloads {tail}")).map_err(e)?;
+        let rows = stmt.query_map([arg], |r| Ok(Download { id: r.get(0)?, url: r.get(1)?, path: r.get(2)?, status: r.get(3)?, size: r.get(4)?, created_at: r.get(5)?, finished_at: r.get(6)? })).map_err(e)?;
         rows.collect::<Result<_, _>>().map_err(e)
+    }
+    pub fn download_remove(&self, id: i64) -> R<()> {
+        self.conn.execute("DELETE FROM downloads WHERE id=?1", [id]).map_err(e)?;
+        Ok(())
     }
     pub fn downloads_clear(&self) -> R<()> {
         self.conn.execute("DELETE FROM downloads WHERE status != 'progress'", []).map_err(e)?;
@@ -297,10 +288,16 @@ mod tests {
         assert_eq!(h[0].title, "Site A");
         assert_eq!(db.history("100%", 10).unwrap().len(), 0);
 
-        let d = db.download_start("https://a.com/f.zip", "/tmp/f.zip").unwrap();
-        let done = db.download_finish("https://a.com/f.zip", None, true).unwrap().unwrap();
-        assert_eq!(done.id, d.id);
-        assert_eq!(done.status, "done");
+        let id = db.download_start("https://a.com/f.zip", "/tmp/f.zip").unwrap();
+        let other = db.download_start("https://a.com/f.zip", "/tmp/f (1).zip").unwrap();
+        db.download_finish(id, "done", 42).unwrap();
+        let d = db.download(id).unwrap().unwrap();
+        assert_eq!((d.status.as_str(), d.size, d.path.as_str()), ("done", 42, "/tmp/f.zip"));
+        assert_eq!(db.download(other).unwrap().unwrap().status, "progress");
+        db.downloads_clear().unwrap();
+        assert_eq!(db.downloads().unwrap().len(), 1);
+        db.download_remove(other).unwrap();
+        assert!(db.downloads().unwrap().is_empty());
 
         for i in 0..30 { db.closed_push("t", &format!("https://x{i}.com/")).unwrap(); }
         assert_eq!(db.closed_list().unwrap().len(), 25);

@@ -3116,13 +3116,14 @@ listen("download", ({ payload: d }) => {
   } else d.at = now;
   dls.set(d.id, d);
   const mine = d.window === WIN, name = dlName(d);
+  const seen = activeTab()?.kind === "downloads"; // sayfa zaten gosteriyor: ustune bildirim binmesin
   if (!old) {
     if (mine) {
       dlTabStarted(d.label);
-      toast(d.risky ? t("dl.riskyToast", name) : t("dlStarted", name), d.risky ? { timeout: 8000 } : {});
+      if (!seen) toast(d.risky ? t("dl.riskyToast", name) : t("dlStarted", name), d.risky ? { timeout: 8000 } : {});
       dlSeen = true;
     }
-  } else if (mine && d.status !== old.status) {
+  } else if (mine && !seen && d.status !== old.status) {
     if (d.status === "done") toast(t("dlFinished", name), { action: () => dlAct(d, d.risky ? "reveal" : "open"), actionLabel: t(d.risky ? "showInFolder" : "open"), timeout: 6000 });
     else if (d.status === "failed" || d.status === "interrupted") toast(t("dlError", name), { error: true });
   }

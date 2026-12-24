@@ -156,15 +156,15 @@ with sync_playwright() as pw:
         # Indirme surerken sekme tasinir: indirme kesilmez
         main.evaluate("selectTab(allTabs().find(t => t.title === 'Degisti').id)"); page.evaluate("document.querySelector('#d').click()"); until(lambda: len(items()) == 4)
         main.evaluate("tearTab(allTabs().find(t => t.title === 'Degisti'), true)")
-        w2 = ui("win-2"); ok("menuden yeni pencere", w2 is not None and titles(w2) == ["Degisti"])
+        w2 = ui("win-2"); ok("menuden yeni pencere", w2 is not None and until(lambda: titles(w2) == ["Degisti"], 8), w2 and titles(w2))
         ok("tasinirken indirme bitti", until(lambda: items()[3]["status"] == "done", 30), items()[3:])
 
         # --- Ilk pencere kapaninca digeri yasar
-        main.evaluate("appWindow.close()"); time.sleep(3)
+        main.evaluate("void setTimeout(() => appWindow.close(), 50)"); time.sleep(3)
         ok("ana pencere kapandi, digeri acik", proc.poll() is None and len(windows(proc.pid)) == 1)
         ok("kalan sekme calisiyor", site("/bir").evaluate("window.__x") == 42 and w2.evaluate("invoke('settings_get').then(s => !!s.firstRunDone)"))
         shot("10-kalan-pencere")
-        w2.evaluate("appWindow.close()")
+        w2.evaluate("void setTimeout(() => appWindow.close(), 50)")
         ok("son pencere kapaninca Frost bitti", until(lambda: proc.poll() is not None, 10))
 
     else:

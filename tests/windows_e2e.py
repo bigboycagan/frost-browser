@@ -1,11 +1,11 @@
 """Frost'u gercek Windows'ta acar ve gercek fareyle dener (GitHub Actions).
-Kullanim: python windows_e2e.py <FrostBrowser.exe> <eski surumlu FrostBrowser.exe>"""
+Kullanim: python windows_e2e.py pencere <FrostBrowser.exe>  |  python windows_e2e.py guncelleme <eski surumlu FrostBrowser.exe>"""
 import base64, ctypes, ctypes.wintypes as wt, http.server, io, json, os, subprocess, sys, threading, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from PIL import ImageGrab
 
-EXE, OLD = sys.argv[1], sys.argv[2]
+PART, EXE = sys.argv[1], sys.argv[2]
 OUT = Path("e2e-out"); OUT.mkdir(exist_ok=True)
 DL = Path(os.environ["USERPROFILE"]) / "Downloads"
 DATA = Path(os.environ["APPDATA"]) / "com.frost.browser"
@@ -99,88 +99,86 @@ with sync_playwright() as pw:
     u32.SetWindowPos(hwnd, 0, 0, 0, 780, 560, 0x0040); time.sleep(1)
     titles = lambda p: p.evaluate("allTabs().map(t => t.title || t.kind)")
 
-    # --- Sekmeyi sokup yeni pencereye alma
-    main.evaluate("openTab({url:'http://127.0.0.1:8123/bir'})"); one = site("/bir")
-    main.evaluate("openTab({url:'http://127.0.0.1:8123/iki'})"); site("/iki")
-    one.evaluate("window.__x = 42; document.querySelector('#i').value = 'yarim yazi'")
-    time.sleep(1); shot("1-iki-sekme")
-    def row(p, h, text):
-        b = until(lambda: next((r.bounding_box() for r in p.locator(".tab").all() if text in r.inner_text()), None))
-        k = p.evaluate("devicePixelRatio"); l, t, *_ = rect(h)
-        pt = wt.POINT(0, 0); u32.ClientToScreen(h, ctypes.byref(pt))
-        return int(pt.x + (b["x"] + 60) * k), int(pt.y + (b["y"] + 12) * k)
-    drag(row(main, hwnd, "bir"), (900, 420), "2-surukleme")
-    w1 = ui("win-1"); time.sleep(2); shot("3-yeni-pencere")
-    ok("yeni pencere acildi", w1 is not None and len(windows(proc.pid)) == 2, len(windows(proc.pid)))
-    ok("sekme yeni pencerede", w1 and titles(w1) == ["Sayfa bir"], w1 and titles(w1))
-    ok("sekme eski pencereden cikti", "Sayfa bir" not in titles(main), titles(main))
-    ok("sayfa kapanmadan tasindi", site("/bir").evaluate("[window.__x, document.querySelector('#i').value]") == [42, "yarim yazi"])
-    h1 = next(h for h in windows(proc.pid) if h != hwnd)
-    def root_at(h):  # sayfa alaninin ortasindaki pencere
-        l, t, r, b = rect(h); return u32.GetAncestor(u32.WindowFromPoint(wt.POINT((l + r) // 2 + 60, (t + b) // 2)), 2)
-    ok("yeni pencere tiklanabilir", root_at(h1) == h1)
-    site("/bir").evaluate("document.title = 'Degisti'")
-    ok("olaylar yeni pencereye gidiyor", until(lambda: titles(w1) == ["Degisti"], 5))
-    w1.evaluate("openTab({url:'http://127.0.0.1:8123/uc'})"); ok("yeni pencerede sekme aciliyor", site("/uc") is not None)
-    time.sleep(1); w1.evaluate("closeTab(activeTab().id)"); time.sleep(1)
+    if PART == "pencere":
+        # --- Sekmeyi sokup yeni pencereye alma
+        main.evaluate("openTab({url:'http://127.0.0.1:8123/bir'})"); one = site("/bir")
+        main.evaluate("openTab({url:'http://127.0.0.1:8123/iki'})"); site("/iki")
+        one.evaluate("window.__x = 42; document.querySelector('#i').value = 'yarim yazi'")
+        time.sleep(1); shot("1-iki-sekme")
+        def row(p, h, text):
+            b = until(lambda: next((r.bounding_box() for r in p.locator(".tab").all() if text in r.inner_text()), None))
+            k = p.evaluate("devicePixelRatio"); l, t, *_ = rect(h)
+            pt = wt.POINT(0, 0); u32.ClientToScreen(h, ctypes.byref(pt))
+            return int(pt.x + (b["x"] + 60) * k), int(pt.y + (b["y"] + 12) * k)
+        drag(row(main, hwnd, "bir"), (900, 420), "2-surukleme")
+        w1 = ui("win-1"); time.sleep(2); shot("3-yeni-pencere")
+        ok("yeni pencere acildi", w1 is not None and len(windows(proc.pid)) == 2, len(windows(proc.pid)))
+        ok("sekme yeni pencerede", w1 and titles(w1) == ["Sayfa bir"], w1 and titles(w1))
+        ok("sekme eski pencereden cikti", "Sayfa bir" not in titles(main), titles(main))
+        ok("sayfa kapanmadan tasindi", site("/bir").evaluate("[window.__x, document.querySelector('#i').value]") == [42, "yarim yazi"])
+        h1 = next(h for h in windows(proc.pid) if h != hwnd)
+        def root_at(h):  # sayfa alaninin ortasindaki pencere
+            l, t, r, b = rect(h); return u32.GetAncestor(u32.WindowFromPoint(wt.POINT((l + r) // 2 + 60, (t + b) // 2)), 2)
+        ok("yeni pencere tiklanabilir", root_at(h1) == h1)
+        site("/bir").evaluate("document.title = 'Degisti'")
+        ok("olaylar yeni pencereye gidiyor", until(lambda: titles(w1) == ["Degisti"], 5))
+        w1.evaluate("openTab({url:'http://127.0.0.1:8123/uc'})"); ok("yeni pencerede sekme aciliyor", site("/uc") is not None)
+        time.sleep(1); w1.evaluate("closeTab(activeTab().id)"); time.sleep(1)
 
-    # --- Geri birakma
-    u32.SetWindowPos(h1, 0, 300, 230, 700, 480, 0x0040); u32.SetForegroundWindow(h1); time.sleep(1); shot("4-geri-oncesi")
-    drag(row(w1, h1, "Degisti"), (150, 60), "5-geri")
-    ok("sekme geri dondu", until(lambda: "Degisti" in titles(main), 8), titles(main))
-    ok("bosalan pencere kapandi", until(lambda: len(windows(proc.pid)) == 1, 8), len(windows(proc.pid)))
-    ok("sayfa hala ayni", site("/bir").evaluate("window.__x") == 42)
-    time.sleep(1); shot("6-geri-dondu")
+        # --- Geri birakma
+        u32.SetWindowPos(h1, 0, 300, 230, 700, 480, 0x0040); u32.SetForegroundWindow(h1); time.sleep(1); shot("4-geri-oncesi")
+        drag(row(w1, h1, "Degisti"), (150, 60), "5-geri")
+        ok("sekme geri dondu", until(lambda: "Degisti" in titles(main), 8), titles(main))
+        ok("bosalan pencere kapandi", until(lambda: len(windows(proc.pid)) == 1, 8), len(windows(proc.pid)))
+        ok("sayfa hala ayni", site("/bir").evaluate("window.__x") == 42)
+        time.sleep(1); shot("6-geri-dondu")
 
-    # --- Indirmeler
-    for f in DL.glob("deneme*"): f.unlink()
-    items = lambda: main.evaluate("[...dls.values()].sort((a,b)=>a.id-b.id).map(d => ({id:d.id, status:d.status, name:dlName(d), received:d.received, total:d.total}))")
-    rows = lambda: main.evaluate("invoke('downloads_list').then(l => l.sort((a,b)=>a.id-b.id).map(d => d.status))")
-    page = site("/bir"); page.click("#d")
-    until(lambda: items() and items()[0]["received"] > 0); main.evaluate("openInternal('downloads')"); time.sleep(0.8); main.set_default_timeout(8000)
-    shot("7-indiriliyor")
-    main.click('.page .dl [title="Duraklat"]'); ok("duraklatildi", until(lambda: items()[0]["status"] == "paused", 5), items())
-    ok("kayitta basarisiz yazmiyor", rows() == ["paused"], rows())
-    page.click("#d"); ok("ayni adli ikinci dosya", until(lambda: len(items()) == 2 and items()[1]["name"] == "deneme (1).bin", 8), items())
-    main.locator('.page .dl', has_text="deneme.bin").locator('[title="Devam et"]').click()
-    ok("devam edip bitti", until(lambda: [i["status"] for i in items()] == ["done", "done"], 40), items())
-    ok("dosyalar tam", all((DL / n).exists() and (DL / n).stat().st_size == SIZE for n in ["deneme.bin", "deneme (1).bin"]))
-    page.click("#d"); until(lambda: len(items()) == 3 and items()[2]["received"] > 0)
-    main.click('.page .dl [title="Duraklat"]'); until(lambda: items()[2]["status"] == "paused", 5); main.click('.page .dl [title="İptal"]')
-    ok("duraklatilmisken iptal", until(lambda: items()[2]["status"] == "canceled", 5), items())
-    (DL / "deneme (1).bin").unlink(); main.evaluate("renderPage()"); time.sleep(0.6)
-    ok("silinen dosya belli", main.locator(".page .dl.gone").count() == 1); shot("8-indirmeler")
-    main.click('#btn-dl'); time.sleep(0.8); shot("9-panel"); main.keyboard.press("Escape")
+        # --- Indirmeler
+        for f in DL.glob("deneme*"): f.unlink()
+        items = lambda: main.evaluate("[...dls.values()].sort((a,b)=>a.id-b.id).map(d => ({id:d.id, status:d.status, name:dlName(d), received:d.received, total:d.total}))")
+        rows = lambda: main.evaluate("invoke('downloads_list').then(l => l.sort((a,b)=>a.id-b.id).map(d => d.status))")
+        page = site("/bir"); page.evaluate("document.querySelector('#d').click()")
+        until(lambda: items() and items()[0]["received"] > 0); main.evaluate("openInternal('downloads')"); time.sleep(0.8); main.set_default_timeout(8000)
+        shot("7-indiriliyor")
+        main.click('.page .dl [title="Duraklat"]'); ok("duraklatildi", until(lambda: items()[0]["status"] == "paused", 5), items())
+        ok("kayitta basarisiz yazmiyor", rows() == ["paused"], rows())
+        page.evaluate("document.querySelector('#d').click()"); ok("ayni adli ikinci dosya", until(lambda: len(items()) == 2 and items()[1]["name"] == "deneme (1).bin", 8), items())
+        main.locator('.page .dl', has_text="deneme.bin").locator('[title="Devam et"]').click()
+        ok("devam edip bitti", until(lambda: [i["status"] for i in items()] == ["done", "done"], 40), items())
+        ok("dosyalar tam", all((DL / n).exists() and (DL / n).stat().st_size == SIZE for n in ["deneme.bin", "deneme (1).bin"]))
+        page.evaluate("document.querySelector('#d').click()"); until(lambda: len(items()) == 3 and items()[2]["received"] > 0)
+        main.click('.page .dl [title="Duraklat"]'); until(lambda: items()[2]["status"] == "paused", 5); main.click('.page .dl [title="İptal"]')
+        ok("duraklatilmisken iptal", until(lambda: items()[2]["status"] == "canceled", 5), items())
+        (DL / "deneme (1).bin").unlink(); main.evaluate("renderPage()"); time.sleep(0.6)
+        ok("silinen dosya belli", main.locator(".page .dl.gone").count() == 1); shot("8-indirmeler")
+        main.click('#btn-dl'); time.sleep(0.8); shot("9-panel"); main.keyboard.press("Escape")
 
-    # Indirme surerken sekme tasinir: indirme kesilmez
-    main.evaluate("selectTab(allTabs().find(t => t.title === 'Degisti').id)"); page.click("#d"); until(lambda: len(items()) == 4)
-    main.evaluate("tearTab(allTabs().find(t => t.title === 'Degisti'), true)")
-    w2 = ui("win-2"); ok("menuden yeni pencere", w2 is not None and titles(w2) == ["Degisti"])
-    ok("tasinirken indirme bitti", until(lambda: items()[3]["status"] == "done", 30), items()[3:])
+        # Indirme surerken sekme tasinir: indirme kesilmez
+        main.evaluate("selectTab(allTabs().find(t => t.title === 'Degisti').id)"); page.evaluate("document.querySelector('#d').click()"); until(lambda: len(items()) == 4)
+        main.evaluate("tearTab(allTabs().find(t => t.title === 'Degisti'), true)")
+        w2 = ui("win-2"); ok("menuden yeni pencere", w2 is not None and titles(w2) == ["Degisti"])
+        ok("tasinirken indirme bitti", until(lambda: items()[3]["status"] == "done", 30), items()[3:])
 
-    # --- Ilk pencere kapaninca digeri yasar
-    main.evaluate("appWindow.close()"); time.sleep(3)
-    ok("ana pencere kapandi, digeri acik", proc.poll() is None and len(windows(proc.pid)) == 1)
-    ok("kalan sekme calisiyor", site("/bir").evaluate("window.__x") == 42 and w2.evaluate("invoke('settings_get').then(s => !!s.firstRunDone)"))
-    shot("10-kalan-pencere")
-    w2.evaluate("appWindow.close()")
-    ok("son pencere kapaninca Frost bitti", until(lambda: proc.poll() is not None, 10))
+        # --- Ilk pencere kapaninca digeri yasar
+        main.evaluate("appWindow.close()"); time.sleep(3)
+        ok("ana pencere kapandi, digeri acik", proc.poll() is None and len(windows(proc.pid)) == 1)
+        ok("kalan sekme calisiyor", site("/bir").evaluate("window.__x") == 42 and w2.evaluate("invoke('settings_get').then(s => !!s.firstRunDone)"))
+        shot("10-kalan-pencere")
+        w2.evaluate("appWindow.close()")
+        ok("son pencere kapaninca Frost bitti", until(lambda: proc.poll() is not None, 10))
 
-    # --- Guncelleme: eski surum gibi acilir, GitHub'daki gercek yayini bulur ve kurar
-    time.sleep(3)
-    old = start(OLD, 9223)
-    br = pw.chromium.connect_over_cdp("http://127.0.0.1:9223")
-    main = ui()
-    ok("acikken kendiliginden bildirim", until(lambda: main.is_visible("#up-bar"), 40), main.text_content("#up-text"))
-    time.sleep(1); shot("11-guncelleme-bildirimi")
-    main.evaluate("openInternal('settings')"); time.sleep(1); main.locator("#up-check").scroll_into_view_if_needed(); print("     ", main.text_content("#up-state")); shot("12-ayarlar")
-    main.click("#up-check"); time.sleep(1)
-    ok("kurulum icin Frost kapandi", until(lambda: old.poll() is not None, 90))
-    target = Path(os.environ["LOCALAPPDATA"]) / "Frost Browser" / "FrostBrowser.exe"
-    ver = until(lambda: target.exists() and subprocess.run(["powershell", "-c", f"(Get-Item '{target}').VersionInfo.ProductVersion"], capture_output=True, text=True).stdout.strip(), 60)
-    time.sleep(5); shot("13-guncellendi")
-    latest = json.load(urllib.request.urlopen("https://github.com/bigboycagan/frost-browser/releases/latest/download/latest.json"))["version"]
-    ok("yeni surum kuruldu", bool(ver) and ver.startswith(latest), f"{ver} / {latest}")
+    else:
+        # --- Guncelleme: eski surum gibi acilir, GitHub'daki gercek yayini bulur ve kurar
+        ok("acikken kendiliginden bildirim", until(lambda: main.is_visible("#up-bar"), 40), main.text_content("#up-text"))
+        time.sleep(1); shot("11-guncelleme-bildirimi")
+        main.evaluate("openInternal('settings')"); time.sleep(1); main.locator("#up-check").scroll_into_view_if_needed(); print("     ", main.text_content("#up-state")); shot("12-ayarlar")
+        main.click("#up-check"); time.sleep(1)
+        ok("kurulum icin Frost kapandi", until(lambda: proc.poll() is not None, 90))
+        target = Path(os.environ["LOCALAPPDATA"]) / "Frost Browser" / "FrostBrowser.exe"
+        ver = until(lambda: target.exists() and subprocess.run(["powershell", "-c", f"(Get-Item '{target}').VersionInfo.ProductVersion"], capture_output=True, text=True).stdout.strip(), 60)
+        time.sleep(5); shot("13-guncellendi")
+        latest = json.load(urllib.request.urlopen("https://github.com/bigboycagan/frost-browser/releases/latest/download/latest.json"))["version"]
+        ok("yeni surum kuruldu", bool(ver) and ver.startswith(latest), f"{ver} / {latest}")
 log = DATA / "frost-kayit.txt"
 print("--- kayit\n" + (log.read_text(encoding="utf-8", errors="replace") if log.exists() else "yok"))
 print("BASARISIZ: " + ", ".join(fails) if fails else "HEPSI GECTI"); sys.stdout.flush()

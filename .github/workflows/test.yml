@@ -14,32 +14,34 @@ jobs:
   test:
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [pencere, guncelleme]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: src-tauri }
+        with: { workspaces: src-tauri, cache-on-failure: true }
       - run: npm install
       - run: cargo test
+        if: matrix.part == 'pencere'
         working-directory: src-tauri
       - name: Build
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force run/new, run/old | Out-Null
-          npx tauri build --debug --no-bundle
+          # Guncelleme denemesi: ayni kod, eski surum numarasi
+          if ('${{ matrix.part }}' -eq 'guncelleme') { '{"version":"0.9.1"}' | Set-Content test.json } else { '{}' | Set-Content test.json }
+          npx tauri build --debug --no-bundle --config test.json
           if ($LASTEXITCODE) { exit 1 }
-          Copy-Item src-tauri/target/debug/FrostBrowser.exe run/new/
-          # Guncelleme denemesi icin: ayni kod, eski surum numarasi
-          '{"version":"0.9.1"}' | Set-Content old.json
-          npx tauri build --debug --no-bundle --config old.json
-          if ($LASTEXITCODE) { exit 1 }
-          Copy-Item src-tauri/target/debug/FrostBrowser.exe run/old/
+          New-Item -ItemType Directory -Force run | Out-Null
+          Copy-Item src-tauri/target/debug/FrostBrowser.exe run/
       - run: pip install playwright pillow
       - name: Try Frost
         env: { PYTHONIOENCODING: utf-8 }
-        run: python tests/windows_e2e.py run/new/FrostBrowser.exe run/old/FrostBrowser.exe
+        run: python tests/windows_e2e.py ${{ matrix.part }} run/FrostBrowser.exe
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: e2e, path: e2e-out }
+        with: { name: e2e-${{ matrix.part }}, path: e2e-out }

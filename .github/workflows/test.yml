@@ -44,4 +44,6 @@ jobs:
         run: python tests/windows_e2e.py ${{ matrix.part }} run/FrostBrowser.exe
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: e2e-${{ matrix.part }}, path: e2e-out }
+        with:
+          name: e2e-${{ matrix.part }}
+          path: e2e-out

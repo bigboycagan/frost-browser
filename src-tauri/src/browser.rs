@@ -1,11 +1,11 @@
-//! Sekmeler: her sekme ana pencerenin icinde ayri bir WebView2.
-//! Arayuz ("main") sekmenin konumunu ve boyutunu bildirir, Rust tarafi
+//! Sekmeler: her sekme bir Frost penceresinin icinde ayri bir WebView2.
+//! Arayuz sekmenin konumunu ve boyutunu bildirir, Rust tarafi
 //! WebView2'yi olusturur, gosterir, gizler ve kapatir.
 
-use crate::{db, urls, AppState};
+use crate::{urls, wins, AppState};
 use serde::{Deserialize, Serialize};
-use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, WebviewUrl};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, WebviewUrl};
 use tauri_plugin_opener::OpenerExt;
 
 /// Tum WebView2'ler (arayuz ve sekmeler) ayni argumanlarla baslamali, yoksa ortam paylasilamaz.
@@ -84,6 +84,7 @@ const SHORTCUT_SCRIPT: &str = r#"
     let c = null;
     if (e.ctrlKey && e.shiftKey && k === "t") c = "reopen";
     else if (e.ctrlKey && e.shiftKey && k === "n") c = "private";
+    else if (e.ctrlKey && !e.shiftKey && !e.altKey && k === "n") c = "newwindow";
     else if (e.ctrlKey && e.shiftKey && k === "b") c = "bookmarks";
     else if (e.ctrlKey && e.shiftKey && k === "s") c = "split";
     else if (e.ctrlKey && e.shiftKey && k === "e") c = "capture";
@@ -246,7 +247,7 @@ const EXTRAS_SCRIPT: &str = r#"
 const COMMANDS: &[&str] = &[
     "reopen", "private", "bookmarks", "newtab", "close", "address", "bookmark", "history",
     "downloads", "prevtab", "nexttab", "fullscreen", "escape", "home",
-    "split", "capture", "clipboard", "find", "print", "zoomin", "zoomout", "zoomreset", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "split", "capture", "clipboard", "find", "print", "zoomin", "zoomout", "zoomreset", "newwindow", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 fn valid_label(label: &str) -> Result<(), String> {
@@ -255,11 +256,11 @@ fn valid_label(label: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err("Geçersiz sekme".into()) }
 }
 
-fn notify(app: &AppHandle, kind: &'static str, detail: String) {
-    let _ = app.emit_to("main", "frost-notice", Notice { kind, detail });
+fn notify(app: &AppHandle, label: &str, kind: &'static str, detail: String) {
+    wins::emit_tab(app, label, "frost-notice", Notice { kind, detail });
 }
 
-/// Sitenin actigi kucuk pencere (giris pencereleri). Arayuz komutlarina erisimi yoktur (yetki yalnizca "main").
+/// Sitenin actigi kucuk pencere (giris pencereleri). Arayuz komutlarina erisimi yoktur (yetki yalnizca Frost pencerelerinde).
 fn popup_window(app: &AppHandle, url: &Url, features: tauri::webview::NewWindowFeatures) -> Option<tauri::WebviewWindow> {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     let label = format!("popup-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
@@ -279,24 +280,26 @@ pub fn is_private(app: &AppHandle, label: &str) -> bool {
     app.state::<AppState>().private.lock().map(|s| s.contains(label)).unwrap_or(true)
 }
 
-fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn unique_path(dir: &std::path::Path, name: &str, taken: impl Fn(&std::path::Path) -> bool) -> std::path::PathBuf {
     let clean: String = name.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { '_' } else { c }).collect();
     let clean = if clean.trim().is_empty() { "indirme".to_string() } else { clean };
     let candidate = dir.join(&clean);
-    if !candidate.exists() { return candidate; }
+    if !taken(&candidate) { return candidate; }
     let (stem, ext) = match clean.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
         _ => (clean.clone(), String::new()),
     };
-    (1..1000).map(|i| dir.join(format!("{stem} ({i}){ext}"))).find(|p| !p.exists()).unwrap_or(candidate)
+    (1..1000).map(|i| dir.join(format!("{stem} ({i}){ext}"))).find(|p| !taken(p)).unwrap_or(candidate)
 }
 
-pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64, bounds: Bounds) -> Result<(), String> {
+pub fn create(app: &AppHandle, ui: &str, label: &str, url: &str, private: bool, zoom: f64, bounds: Bounds) -> Result<(), String> {
     valid_label(label)?;
     if app.get_webview(label).is_some() { return Ok(()); }
     let url = Url::parse(url).map_err(|_| "Geçersiz adres".to_string())?;
     if !urls::is_tab_safe(&url) { return Err("Bu adres açılamaz".into()); }
-    let window = app.get_window("main").ok_or("Pencere bulunamadı")?;
+    let window = app.get_window(ui).ok_or("Pencere bulunamadı")?;
+    wins::set_owner(label, ui);
     if private {
         if let Ok(mut set) = app.state::<AppState>().private.lock() { set.insert(label.to_string()); }
     }
@@ -323,8 +326,8 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
             if target.host_str() == Some("frost.invalid") {
                 let cmd = target.path().trim_start_matches("/cmd/");
                 if COMMANDS.contains(&cmd) {
-                    let _ = a1.emit_to("main", "page-command", PageCommand { label: l1.clone(), command: cmd.to_string() });
-                    if let Some(ui) = a1.get_webview("main") { let _ = ui.set_focus(); }
+                    wins::emit_tab(&a1, &l1, "page-command", PageCommand { label: l1.clone(), command: cmd.to_string() });
+                    if let Some(ui) = a1.get_webview(&wins::owner(&l1)) { let _ = ui.set_focus(); }
                 }
                 return false;
             }
@@ -335,15 +338,16 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
                 // Bilinen guvenli dis protokoller sistemdeki uygulamayla acilir
                 "mailto" | "tel" | "sms" => {
                     let _ = a1.opener().open_url(target.as_str(), None::<&str>);
-                    notify(&a1, "external", target.scheme().to_string());
+                    notify(&a1, &l1, "external", target.scheme().to_string());
                 }
-                _ => notify(&a1, "blocked", target.scheme().to_string()),
+                _ => notify(&a1, &l1, "blocked", target.scheme().to_string()),
             }
             false
         })
         .on_page_load(move |wv, payload| {
             let url = payload.url().to_string();
             let kind = match payload.event() { PageLoadEvent::Started => "loading", PageLoadEvent::Finished => "loaded" };
+            if let Ok(mut m) = wins::LOADING.lock() { if kind == "loading" { m.insert(l2.clone()); } else { m.remove(&l2); } }
             // Kayitli sifre varsa yalnizca ayni sitede (origin) giris formunu doldur
             if kind == "loaded" {
                 if let Some(origin) = crate::passwords::origin_of(&url) {
@@ -351,7 +355,7 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
                     if let Some((user, pass)) = found { let _ = wv.eval(crate::passwords::fill_script(&user, &pass)); }
                 }
             }
-            let _ = a2.emit_to("main", "tab-event", TabEvent { label: l2.clone(), kind, url: url.clone(), title: String::new() });
+            wins::emit_tab(&a2, &l2, "tab-event", TabEvent { label: l2.clone(), kind, url: url.clone(), title: String::new() });
             if kind == "loaded" && !is_private(&a2, &l2) && (url.starts_with("http://") || url.starts_with("https://")) {
                 if let Ok(d) = a2.state::<AppState>().db.lock() { let _ = d.history_add(&url, ""); }
             }
@@ -361,7 +365,7 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
             if !is_private(&a3, &l3) {
                 if let Ok(d) = a3.state::<AppState>().db.lock() { let _ = d.history_set_title(&url, &title); }
             }
-            let _ = a3.emit_to("main", "tab-event", TabEvent { label: l3.clone(), kind: "title", url, title });
+            wins::emit_tab(&a3, &l3, "tab-event", TabEvent { label: l3.clone(), kind: "title", url, title });
         })
         .on_new_window(move |target, features| {
             let private = is_private(&a4, &l4);
@@ -373,58 +377,9 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
             }
             // Diger yeni pencere istekleri (target=_blank, window.open) yeni sekmede acilir
             if urls::is_tab_safe(&target) && target.as_str() != "about:blank" {
-                let _ = a4.emit_to("main", "open-tab", OpenTab { url: target.to_string(), private });
+                wins::emit_tab(&a4, &l4, "open-tab", OpenTab { url: target.to_string(), private });
             }
             NewWindowResponse::Deny
-        })
-        .on_download({
-            let app = app.clone();
-            let label = l.clone();
-            move |_wv, event| {
-                let state = app.state::<AppState>();
-                let private = is_private(&app, &label);
-                match event {
-                    DownloadEvent::Requested { url, destination } => {
-                        let dir = state.db.lock().ok()
-                            .and_then(|d| d.setting_str("downloadDir"))
-                            .map(std::path::PathBuf::from)
-                            .filter(|p| p.is_dir())
-                            .or_else(|| app.path().download_dir().ok())
-                            .unwrap_or_else(std::env::temp_dir);
-                        let name = destination.file_name().map(|n| n.to_string_lossy().to_string())
-                            .or_else(|| url.path_segments().and_then(|mut s| s.next_back().map(str::to_owned)))
-                            .unwrap_or_else(|| "indirme".into());
-                        let path = unique_path(&dir, &name);
-                        *destination = path.clone();
-                        if !private {
-                            if let Ok(d) = state.db.lock() {
-                                if let Ok(rec) = d.download_start(url.as_str(), &path.display().to_string()) {
-                                    let _ = app.emit_to("main", "download", rec);
-                                }
-                            }
-                        } else {
-                            let _ = app.emit_to("main", "download", db::Download {
-                                id: -1, url: url.to_string(), path: path.display().to_string(),
-                                status: "progress".into(), created_at: db::now_ms(), finished_at: None,
-                            });
-                        }
-                        true
-                    }
-                    DownloadEvent::Finished { url, path, success } => {
-                        let p = path.map(|p| p.display().to_string());
-                        let rec = if private { None } else {
-                            state.db.lock().ok().and_then(|d| d.download_finish(url.as_str(), p.as_deref(), success).ok().flatten())
-                        };
-                        let rec = rec.unwrap_or(db::Download {
-                            id: -1, url: url.to_string(), path: p.unwrap_or_default(),
-                            status: if success { "done" } else { "failed" }.into(), created_at: db::now_ms(), finished_at: Some(db::now_ms()),
-                        });
-                        let _ = app.emit_to("main", "download", rec);
-                        true
-                    }
-                    _ => true,
-                }
-            }
         });
 
     let webview = window
@@ -441,7 +396,7 @@ pub fn create(app: &AppHandle, label: &str, url: &str, private: bool, zoom: f64,
 pub mod win {
     use super::{PageMsg, TabEvent};
     use tauri::Url;
-    use tauri::{AppHandle, Emitter};
+    use tauri::AppHandle;
     use webview2_com::{take_pwstr, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler, FocusChangedEventHandler, TrySuspendCompletedHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceRequestedEventArgs,
@@ -461,7 +416,7 @@ pub mod win {
                 let mut on = windows::core::BOOL::default();
                 if let Some(s) = sender { let _ = s.ContainsFullScreenElement(&mut on); }
                 let kind = if on.as_bool() { "fullscreen-on" } else { "fullscreen-off" };
-                let _ = app.emit_to("main", "tab-event", TabEvent { label: label.clone(), kind, url: String::new(), title: String::new() });
+                crate::wins::emit_tab(&app, &label, "tab-event", TabEvent { label: label.clone(), kind, url: String::new(), title: String::new() });
                 Ok(())
             }));
             let mut token = 0i64;
@@ -472,7 +427,7 @@ pub mod win {
             // Frost Split: hangi tarafa tiklandigini arayuz bilsin
             let (app_f, label_f) = (app2.clone(), label2.clone());
             let focus = FocusChangedEventHandler::create(Box::new(move |_, _| {
-                let _ = app_f.emit_to("main", "tab-event", TabEvent { label: label_f.clone(), kind: "focus", url: String::new(), title: String::new() });
+                crate::wins::emit_tab(&app_f, &label_f, "tab-event", TabEvent { label: label_f.clone(), kind: "focus", url: String::new(), title: String::new() });
                 Ok(())
             }));
             let _ = pw.controller().add_GotFocus(&focus, &mut token);
@@ -498,8 +453,8 @@ pub mod win {
                     }
                     "cmd" => {
                         if let Some(c) = v["c"].as_str().filter(|c| super::COMMANDS.contains(c)) {
-                            let _ = app_m.emit_to("main", "page-command", super::PageCommand { label: label_m.clone(), command: c.to_string() });
-                            if matches!(c, "newtab" | "private" | "address" | "find" | "clipboard" | "history" | "bookmarks" | "downloads") { if let Some(ui) = tauri::Manager::get_webview(&app_m, "main") { let _ = ui.set_focus(); } }
+                            crate::wins::emit_tab(&app_m, &label_m, "page-command", super::PageCommand { label: label_m.clone(), command: c.to_string() });
+                            if matches!(c, "newtab" | "private" | "address" | "find" | "clipboard" | "history" | "bookmarks" | "downloads") { if let Some(ui) = tauri::Manager::get_webview(&app_m, &crate::wins::owner(&label_m)) { let _ = ui.set_focus(); } }
                         }
                         None
                     }
@@ -513,7 +468,7 @@ pub mod win {
                     _ => None,
                 };
                 if let Some(value) = value {
-                    let _ = app_m.emit_to("main", "page-msg", PageMsg { label: label_m.clone(), kind: kind.to_string(), value });
+                    crate::wins::emit_tab(&app_m, &label_m, "page-msg", PageMsg { label: label_m.clone(), kind: kind.to_string(), value });
                 }
                 Ok(())
             }));
@@ -596,9 +551,10 @@ pub mod win {
 
     /// Frost Capture: sekmenin gorunen kismini PNG olarak kaydeder.
     pub fn capture(wv: &tauri::Webview, app: AppHandle, path: std::path::PathBuf) {
+        let label = wv.label().to_string();
         snapshot(wv, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, move |img| {
             let ok = img.is_some_and(|b| std::fs::write(&path, b).is_ok());
-            let _ = app.emit_to("main", "capture-done", serde_json::json!({ "ok": ok, "path": path.display().to_string() }));
+            crate::wins::emit_tab(&app, &label, "capture-done", serde_json::json!({ "ok": ok, "path": path.display().to_string() }));
         });
     }
 
@@ -655,10 +611,10 @@ pub mod win {
     }
 
     /// Onde Frost var ve kullanici bilgisayar basinda (ekran suresi icin)
-    pub fn in_use(app: &AppHandle, playing: bool) -> bool {
+    pub fn in_use(app: &AppHandle, ui: &str, playing: bool) -> bool {
         use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
         use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-        let Some(own) = tauri::Manager::get_window(app, "main").and_then(|w| w.hwnd().ok()) else { return false };
+        let Some(own) = tauri::Manager::get_window(app, ui).and_then(|w| w.hwnd().ok()) else { return false };
         unsafe {
             if GetForegroundWindow() != own { return false; }
             let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
@@ -779,9 +735,9 @@ pub fn action(app: &AppHandle, label: &str, action: &str) -> Result<(), String> 
 type ShownKey = Option<(u64, u64, u64, u64)>;
 static SHOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, ShownKey>>> = std::sync::LazyLock::new(Default::default);
 
-pub fn show_only(app: &AppHandle, label: Option<&str>, bounds: Bounds, extra: Vec<(String, Bounds)>) -> Result<(), String> {
+pub fn show_only(app: &AppHandle, ui: &str, label: Option<&str>, bounds: Bounds, extra: Vec<(String, Bounds)>) -> Result<(), String> {
     for (l, wv) in app.webviews() {
-        if !l.starts_with("tab-") { continue; }
+        if !l.starts_with("tab-") || wins::owner(&l) != ui { continue; }
         let target = if Some(l.as_str()) == label { Some(bounds) }
             else { extra.iter().find(|(sl, _)| *sl == l).map(|(_, b)| *b) };
         // Ayni durum tekrar uygulanmaz: her senkronda gosterme/boyutlama pencere odagini sayfaya kaydirip
@@ -812,9 +768,9 @@ pub fn show_only(app: &AppHandle, label: Option<&str>, bounds: Bounds, extra: Ve
 }
 
 /// Gorunmeyen tum sekmeleri askiya alir.
-pub fn suspend_hidden(app: &AppHandle, keep: &[String]) {
+pub fn suspend_hidden(app: &AppHandle, ui: &str, keep: &[String]) {
     for (l, _wv) in app.webviews() {
-        if !l.starts_with("tab-") || keep.contains(&l) { continue; }
+        if !l.starts_with("tab-") || wins::owner(&l) != ui || keep.contains(&l) { continue; }
         #[cfg(windows)]
         win::suspend(&_wv);
     }
@@ -859,13 +815,26 @@ pub fn memory() -> (u64, usize) {
 
 pub fn close(app: &AppHandle, label: &str) -> Result<(), String> {
     valid_label(label)?;
-    if let Ok(mut m) = SHOWN.lock() { m.remove(label); }
-    if let Some(wv) = app.get_webview(label) {
+    let closed = match app.get_webview(label) {
         // WebView2 kaynaklari burada serbest birakilir
-        wv.close().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+        Some(wv) => wv.close().map_err(|e| e.to_string()),
+        None => Ok(()),
+    };
+    #[cfg(windows)]
+    crate::downloads::tab_gone(app, label);
+    forget(app, label);
+    closed
 }
+
+/// Kapanan sekmenin kayitlari silinir
+pub fn forget(app: &AppHandle, label: &str) {
+    moved(label);
+    wins::forget(label);
+    if let Ok(mut set) = app.state::<AppState>().private.lock() { set.remove(label); }
+}
+
+/// Sekme baska pencereye gecti: yeri ve gorunurlugu bastan uygulanir
+pub fn moved(label: &str) { if let Ok(mut m) = SHOWN.lock() { m.remove(label); } }
 
 pub fn zoom(app: &AppHandle, label: &str, factor: f64) -> Result<(), String> {
     tab(app, label)?.set_zoom(factor.clamp(0.25, 5.0)).map_err(|e| e.to_string())

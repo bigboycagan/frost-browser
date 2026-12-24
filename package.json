@@ -1,7 +1,7 @@
 {
   "name": "frost-browser",
   "private": true,
-  "version": "0.9.2",
+  "version": "0.10.0",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",

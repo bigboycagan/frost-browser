@@ -1,0 +1,45 @@
+# Frost'u gercek Windows'ta derler, acar ve gercek fareyle dener: sekme sokme, indirmeler, guncelleme.
+name: Windows test
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths: ["src/**", "src-tauri/**", "tests/**", ".github/workflows/test.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - run: npm install
+      - run: cargo test
+        working-directory: src-tauri
+      - name: Build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force run/new, run/old | Out-Null
+          npx tauri build --debug --no-bundle
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item src-tauri/target/debug/FrostBrowser.exe run/new/
+          # Guncelleme denemesi icin: ayni kod, eski surum numarasi
+          '{"version":"0.9.1"}' | Set-Content old.json
+          npx tauri build --debug --no-bundle --config old.json
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item src-tauri/target/debug/FrostBrowser.exe run/old/
+      - run: pip install playwright pillow
+      - name: Try Frost
+        env: { PYTHONIOENCODING: utf-8 }
+        run: python tests/windows_e2e.py run/new/FrostBrowser.exe run/old/FrostBrowser.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: e2e, path: e2e-out }

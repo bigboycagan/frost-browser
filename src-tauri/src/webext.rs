@@ -1,19 +1,18 @@
 //! WebView2'nin kendi arayuzleriyle yapilan isler (yalnizca Windows):
-//! indirme ilerlemesi/duraklatma/devam, site izinleri, site cerezleri, onbellek temizleme.
+//! site izinleri, site cerezleri, onbellek temizleme.
 //! COM nesneleri ana (arayuz) is parcaciginda yasar; komutlar run_on_main_thread ile oraya gecer.
 
 use crate::AppState;
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::{take_pwstr, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler,
-    GetCookiesCompletedHandler, NavigationCompletedEventHandler, ContextMenuRequestedEventHandler, ContentLoadingEventHandler, NavigationStartingEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler, GetProcessExtendedInfosCompletedHandler, ScriptDialogOpeningEventHandler, BasicAuthenticationRequestedEventHandler,  PermissionRequestedEventHandler, ProcessFailedEventHandler, StateChangedEventHandler};
+use webview2_com::{take_pwstr, ClearBrowsingDataCompletedHandler,
+    GetCookiesCompletedHandler, NavigationCompletedEventHandler, ContextMenuRequestedEventHandler, ContentLoadingEventHandler, NavigationStartingEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler, DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler, GetProcessExtendedInfosCompletedHandler, ScriptDialogOpeningEventHandler, BasicAuthenticationRequestedEventHandler,  PermissionRequestedEventHandler, ProcessFailedEventHandler};
 use windows::core::{Interface, HSTRING, PWSTR};
 
 thread_local! {
-    static DOWNLOADS: RefCell<HashMap<u64, ICoreWebView2DownloadOperation>> = RefCell::new(HashMap::new());
     static PENDING: RefCell<HashMap<u64, (ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
     static NEXT: Cell<u64> = const { Cell::new(1) };
     static DIALOGS: RefCell<HashMap<u64, (ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
@@ -27,19 +26,10 @@ thread_local! {
 fn next_id() -> u64 { NEXT.with(|n| { let v = n.get(); n.set(v + 1); v }) }
 
 #[derive(Serialize, Clone)]
-struct DlProgress { id: u64, label: String, url: String, path: String, received: i64, total: i64, state: &'static str, risky: bool }
-
-#[derive(Serialize, Clone)]
 struct NetError { label: String, kind: &'static str, url: String }
 
 #[derive(Serialize, Clone)]
 struct PermAsk { id: u64, label: String, origin: String, kind: &'static str }
-
-/// Calistirilabilir ya da betik dosyalari: indirmede uyari gosterilir
-fn risky(path: &str) -> bool {
-    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    ["exe", "msi", "bat", "cmd", "com", "scr", "ps1", "vbs", "js", "jse", "wsf", "hta", "jar", "lnk", "reg", "dll", "pif", "cpl"].contains(&ext.as_str())
-}
 
 fn perm_name(k: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {
     Some(match k {
@@ -145,7 +135,7 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
         let deferral = args.GetDeferral()?;
         let id = next_id();
         DIALOGS.with(|m| m.borrow_mut().insert(id, (args.clone(), deferral)));
-        let _ = a.emit_to("main", "frost-dialog", DialogAsk { id, label: l.clone(), kind, host, message: message.chars().take(2000).collect(), value: value.chars().take(500).collect() });
+        crate::wins::emit_tab(&a, &l, "frost-dialog", DialogAsk { id, label: l.clone(), kind, host, message: message.chars().take(2000).collect(), value: value.chars().take(500).collect() });
         Ok(())
     }));
     let _ = core.add_ScriptDialogOpening(&dlg, &mut token);
@@ -158,7 +148,7 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
             let deferral = args.GetDeferral()?;
             let id = next_id();
             AUTHS.with(|m| m.borrow_mut().insert(id, (args.clone(), deferral)));
-            let _ = a.emit_to("main", "frost-dialog", DialogAsk { id, label: l.clone(), kind: "auth", host, message: String::new(), value: String::new() });
+            crate::wins::emit_tab(&a, &l, "frost-dialog", DialogAsk { id, label: l.clone(), kind: "auth", host, message: String::new(), value: String::new() });
             Ok(())
         }));
         let _ = c10.add_BasicAuthenticationRequested(&auth, &mut token);
@@ -172,7 +162,7 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
         args.IsSuccess(&mut ok)?;
         let mut url = String::new();
         if let Some(s) = &sender { let mut p = PWSTR::null(); if s.Source(&mut p).is_ok() { url = take_pwstr(p); } }
-        let tell = |kind: &str| { let _ = a.emit_to("main", "tab-event", serde_json::json!({ "label": l, "kind": kind, "url": url, "title": "" })); };
+        let tell = |kind: &str| { crate::wins::emit_tab(&a, &l, "tab-event", serde_json::json!({ "label": l, "kind": kind, "url": url, "title": "" })); };
         if ok.as_bool() { tell("ok"); return Ok(()) }
         let mut st = COREWEBVIEW2_WEB_ERROR_STATUS::default();
         args.WebErrorStatus(&mut st)?;
@@ -185,7 +175,7 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
                 if let Some(core) = &sender {
                     let (a, l, url) = (a.clone(), l.clone(), url.clone());
                     let done = ExecuteScriptCompletedHandler::create(Box::new(move |err, res| {
-                        if err.is_ok() && res == "true" { let _ = a.emit_to("main", "net-error", NetError { label: l.clone(), kind: "server", url: url.clone() }); }
+                        if err.is_ok() && res == "true" { crate::wins::emit_tab(&a, &l, "net-error", NetError { label: l.clone(), kind: "server", url: url.clone() }); }
                         Ok(())
                     }));
                     let _ = core.ExecuteScript(&HSTRING::from("location.protocol === 'chrome-error:' || !document.body || (!document.body.children.length && !document.body.textContent.trim())"), &done);
@@ -204,14 +194,14 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
             17 | 18 => "auth",
             _ => "refused",
         };
-        let _ = a.emit_to("main", "net-error", NetError { label: l.clone(), kind, url });
+        crate::wins::emit_tab(&a, &l, "net-error", NetError { label: l.clone(), kind, url });
         Ok(())
     }));
     let _ = core.add_NavigationCompleted(&nav, &mut token);
     // Sayfa ici gecisler (YouTube gibi tek sayfa siteler): adres, geri/ileri durumu ve site ikonu arayuze bildirilir
     let ev = |kind: &'static str| {
         let (a, l) = (app.clone(), label.clone());
-        move |url: String, title: String| { let _ = a.emit_to("main", "tab-event", serde_json::json!({ "label": l, "kind": kind, "url": url, "title": title })); }
+        move |url: String, title: String| { crate::wins::emit_tab(&a, &l, "tab-event", serde_json::json!({ "label": l, "kind": kind, "url": url, "title": title })); }
     };
     // Gizlenen ogeler: sayfa cizilmeden once, garanti icin icerik hazir olunca bir daha
     let (ac, lc) = (app.clone(), label.clone());
@@ -290,68 +280,12 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
         args.ProcessFailedKind(&mut k)?;
         // Kisa sureli takilma (UNRESPONSIVE) cokme sayilmaz: sayfa kendine gelebilir
         if k == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
-            let _ = a.emit_to("main", "net-error", NetError { label: l.clone(), kind: "crash", url: String::new() });
+            crate::wins::emit_tab(&a, &l, "net-error", NetError { label: l.clone(), kind: "crash", url: String::new() });
         }
         Ok(())
     }));
     let _ = core.add_ProcessFailed(&crash, &mut token);
-    // --- Indirmeler
-    if let Ok(c4) = core.cast::<ICoreWebView2_4>() {
-        let (a, l) = (app.clone(), label.clone());
-        let h = DownloadStartingEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2DownloadStartingEventArgs>| {
-            let Some(args) = args else { return Ok(()) };
-            // Edge'in indirme penceresi acilmasin: Frost kendi listesinde gosterir
-            let _ = args.SetHandled(true);
-            let op = args.DownloadOperation()?;
-            let id = next_id();
-            let mut p = PWSTR::null(); let _ = op.Uri(&mut p); let url = take_pwstr(p);
-            let mut p = PWSTR::null(); let _ = op.ResultFilePath(&mut p); let path = take_pwstr(p);
-            let is_risky = risky(&path);
-            DOWNLOADS.with(|m| m.borrow_mut().insert(id, op.clone()));
-            let send = {
-                let (a, l, url, path) = (a.clone(), l.clone(), url.clone(), path.clone());
-                move |op: &ICoreWebView2DownloadOperation, state: &'static str| {
-                    let (mut rec, mut tot) = (0i64, 0i64);
-                    let _ = op.BytesReceived(&mut rec);
-                    let _ = op.TotalBytesToReceive(&mut tot);
-                    let _ = a.emit_to("main", "dl-progress", DlProgress { id, label: l.clone(), url: url.clone(), path: path.clone(), received: rec, total: tot, state, risky: is_risky });
-                }
-            };
-            send(&op, "progress");
-            let last = Cell::new(std::time::Instant::now());
-            let s1 = send.clone();
-            let bytes = BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
-                // En fazla saniyede 3 guncelleme: islemci ve arayuz yorulmasin
-                if last.get().elapsed().as_millis() < 330 { return Ok(()) }
-                last.set(std::time::Instant::now());
-                if let Some(op) = op { s1(&op, "progress"); }
-                Ok(())
-            }));
-            let mut t = 0i64;
-            let _ = op.add_BytesReceivedChanged(&bytes, &mut t);
-            let s2 = send.clone();
-            let state = StateChangedEventHandler::create(Box::new(move |op, _| {
-                let Some(op) = op else { return Ok(()) };
-                let mut st = COREWEBVIEW2_DOWNLOAD_STATE::default();
-                let _ = op.State(&mut st);
-                let name = match st {
-                    COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => "done",
-                    COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => {
-                        let mut can = windows::core::BOOL::default();
-                        let _ = op.CanResume(&mut can);
-                        if can.as_bool() { "paused" } else { "failed" }
-                    }
-                    _ => "progress",
-                };
-                s2(&op, name);
-                if name == "done" || name == "failed" { DOWNLOADS.with(|m| m.borrow_mut().remove(&id)); }
-                Ok(())
-            }));
-            let _ = op.add_StateChanged(&state, &mut t);
-            Ok(())
-        }));
-        let _ = c4.add_DownloadStarting(&h, &mut token);
-    }
+    crate::downloads::attach(core, app.clone(), label.clone());
 
     // --- Site izinleri: kayitli karar varsa uygula, yoksa arayuze sor
     let a = app.clone();
@@ -370,22 +304,12 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
                 let deferral = args.GetDeferral()?;
                 let id = next_id();
                 PENDING.with(|m| m.borrow_mut().insert(id, (args.clone(), deferral)));
-                let _ = a.emit_to("main", "perm-ask", PermAsk { id, label: label.clone(), origin, kind: kname });
+                crate::wins::emit_tab(&a, &label, "perm-ask", PermAsk { id, label: label.clone(), origin, kind: kname });
             }
         }
         Ok(())
     }));
     let _ = core.add_PermissionRequested(&h, &mut token);
-}
-
-pub fn download_control(app: &AppHandle, id: u64, action: String) {
-    let _ = app.run_on_main_thread(move || DOWNLOADS.with(|m| {
-        if let Some(op) = m.borrow().get(&id) {
-            unsafe {
-                let _ = match action.as_str() { "pause" => op.Pause(), "resume" => op.Resume(), _ => op.Cancel() };
-            }
-        }
-    }));
 }
 
 pub fn perm_answer(app: &AppHandle, id: u64, allow: bool) {
@@ -400,7 +324,7 @@ pub fn perm_answer(app: &AppHandle, id: u64, allow: bool) {
 }
 
 fn with_core(app: &AppHandle, f: impl FnOnce(ICoreWebView2) + Send + 'static) {
-    if let Some(wv) = app.get_webview("main") {
+    if let Some(wv) = crate::wins::any_webview(app) {
         let _ = wv.with_webview(move |pw| unsafe { if let Ok(c) = pw.controller().CoreWebView2() { f(c) } });
     }
 }
@@ -418,7 +342,7 @@ pub fn site_cookies(app: &AppHandle, url: String, delete: bool) {
                 let _ = list.Count(&mut n);
                 if delete { for i in 0..n { if let Ok(c) = list.GetValueAtIndex(i) { let _ = m2.DeleteCookie(&c); } } }
             }
-            let _ = a.emit_to("main", "cookies-count", serde_json::json!({ "url": u2, "count": if delete { 0 } else { n } }));
+            crate::wins::emit_all(&a, "cookies-count", serde_json::json!({ "url": u2, "count": if delete { 0 } else { n } }));
             Ok(())
         }));
         let _ = mgr.GetCookies(&HSTRING::from(url.as_str()), &done);
@@ -476,7 +400,7 @@ pub fn offer_password(app: &AppHandle, label: &str, origin: String, user: String
     let id = next_id();
     let host = url::Url::parse(&origin).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
     PW_OFFERS.with(|m| { let mut m = m.borrow_mut(); m.clear(); m.insert(id, (origin, user.clone(), pass)); });
-    let _ = app.emit_to("main", "pw-offer", serde_json::json!({ "id": id, "label": label, "host": host, "user": user }));
+    crate::wins::emit_tab(app, label, "pw-offer", serde_json::json!({ "id": id, "label": label, "host": host, "user": user }));
 }
 
 pub fn pw_answer(app: &AppHandle, id: u64, save: bool) {
@@ -551,7 +475,7 @@ pub fn menu_pick(app: &AppHandle, label: &str, id: u64, cmd: i32, v: &serde_json
             let id = app.state::<AppState>().db.lock().map_err(|e| e.to_string()).and_then(|d| d.hidden_add(&origin, &path, &sel));
             prepare_hidden(&core, &app, &label, Some(origin));
             apply_hidden(&core, &app, Some((path, sel)));
-            if let Ok(id) = id { let _ = app.emit_to("main", "page-msg", serde_json::json!({ "label": label, "kind": "hidden", "value": id.to_string() })); }
+            if let Ok(id) = id { crate::wins::emit_tab(&app, &label, "page-msg", serde_json::json!({ "label": label, "kind": "hidden", "value": id.to_string() })); }
         });
     }
 }
@@ -618,7 +542,7 @@ pub fn copy_text(app: &AppHandle, text: &str) -> Result<(), String> {
     use windows::Win32::Foundation::{GlobalFree, HANDLE};
     use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    let own = app.get_window("main").and_then(|w| w.hwnd().ok());
+    let own = crate::wins::last(app).and_then(|(_, w)| w.hwnd().ok());
     let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe {
         // Pano o an baska bir programda acik olabilir
@@ -739,5 +663,20 @@ pub fn process_frames(app: &AppHandle, tx: std::sync::mpsc::Sender<Vec<(u32, Vec
             Ok(())
         }));
         if env.GetProcessExtendedInfos(&done).is_err() { let _ = tx.send(Vec::new()); }
+    });
+}
+
+/// Pencere degistiren sekmenin o anki durumu
+pub fn page_info(wv: &tauri::Webview, tx: std::sync::mpsc::Sender<serde_json::Value>) {
+    let _ = wv.with_webview(move |pw| unsafe {
+        let c = pw.controller();
+        let _ = c.NotifyParentWindowPositionChanged();
+        let Ok(core) = c.CoreWebView2() else { return };
+        let mut p = PWSTR::null(); let url = core.Source(&mut p).map(|_| take_pwstr(p)).unwrap_or_default();
+        let mut p = PWSTR::null(); let title = core.DocumentTitle(&mut p).map(|_| take_pwstr(p)).unwrap_or_default();
+        let (mut b, mut f, mut a) = (windows::core::BOOL::default(), windows::core::BOOL::default(), windows::core::BOOL::default());
+        let _ = core.CanGoBack(&mut b); let _ = core.CanGoForward(&mut f);
+        if let Ok(c8) = core.cast::<ICoreWebView2_8>() { let _ = c8.IsDocumentPlayingAudio(&mut a); }
+        let _ = tx.send(serde_json::json!({ "url": url, "title": title, "canBack": b.as_bool(), "canFwd": f.as_bool(), "audio": a.as_bool() }));
     });
 }

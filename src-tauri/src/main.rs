@@ -7,12 +7,18 @@ mod browser;
 mod db;
 mod diag;
 #[cfg(windows)]
+mod downloads;
+#[cfg(windows)]
+mod ghost;
+#[cfg(windows)]
 mod game;
 mod import;
 mod passwords;
+mod updates;
 #[cfg(windows)]
 mod webext;
 mod urls;
+mod wins;
 
 use browser::Bounds;
 use db::Db;
@@ -29,10 +35,10 @@ pub struct AppState {
 
 type R<T> = Result<T, String>;
 
-/// Komutlari yalnizca Frost'un kendi arayuzu ("main") cagirabilir.
+/// Komutlari yalnizca Frost'un kendi pencereleri cagirabilir.
 /// Sekmelerde acilan web siteleri bu komutlara asla ulasamaz.
 fn only_ui(caller: &Webview) -> R<()> {
-    if caller.label() == "main" { Ok(()) } else { Err("izin yok".into()) }
+    if wins::is_ui(caller.label()) { Ok(()) } else { Err("izin yok".into()) }
 }
 
 fn db<'a>(state: &'a State<AppState>) -> R<std::sync::MutexGuard<'a, Db>> {
@@ -44,7 +50,7 @@ fn db<'a>(state: &'a State<AppState>) -> R<std::sync::MutexGuard<'a, Db>> {
 #[tauri::command]
 async fn tab_create(caller: Webview, app: AppHandle, label: String, url: String, private: bool, zoom: f64, bounds: Bounds) -> R<()> {
     only_ui(&caller)?;
-    browser::create(&app, &label, &url, private, zoom, bounds)
+    browser::create(&app, caller.label(), &label, &url, private, zoom, bounds)
 }
 
 #[tauri::command]
@@ -72,13 +78,12 @@ async fn tab_action(caller: Webview, app: AppHandle, label: String, action: Stri
 #[tauri::command]
 async fn tab_show(caller: Webview, app: AppHandle, label: Option<String>, bounds: Bounds, extra: Option<Vec<(String, Bounds)>>) -> R<()> {
     only_ui(&caller)?;
-    browser::show_only(&app, label.as_deref(), bounds, extra.unwrap_or_default())
+    browser::show_only(&app, caller.label(), label.as_deref(), bounds, extra.unwrap_or_default())
 }
 
 #[tauri::command]
-async fn tab_close(caller: Webview, app: AppHandle, state: State<'_, AppState>, label: String) -> R<()> {
+async fn tab_close(caller: Webview, app: AppHandle, label: String) -> R<()> {
     only_ui(&caller)?;
-    if let Ok(mut set) = state.private.lock() { set.remove(&label); }
     browser::close(&app, &label)
 }
 
@@ -100,7 +105,7 @@ fn settings_get(caller: Webview, state: State<'_, AppState>) -> R<serde_json::Ma
 }
 
 #[tauri::command]
-fn settings_set(caller: Webview, state: State<'_, AppState>, key: String, value: serde_json::Value) -> R<()> {
+fn settings_set(caller: Webview, app: AppHandle, state: State<'_, AppState>, key: String, value: serde_json::Value) -> R<()> {
     only_ui(&caller)?;
     if key.is_empty() || key.len() > 64 || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("Geçersiz ayar".into());
@@ -124,20 +129,81 @@ fn settings_set(caller: Webview, state: State<'_, AppState>, key: String, value:
             }
         }
     }
-    db(&state)?.set_setting(&key, &value)
+    db(&state)?.set_setting(&key, &value)?;
+    // Diger Frost pencereleri de ayni ayarla calissin
+    for (l, _) in wins::all(&app) {
+        if l != caller.label() { let _ = app.emit_to(l.as_str(), "setting", (&key, &value)); }
+    }
+    Ok(())
+}
+
+/// Bir pencerede yer imi degisince digerlerinin yildizi ve listesi de guncellenir
+fn bookmarks_changed(caller: &Webview, app: &AppHandle) {
+    for (l, _) in wins::all(app) { if l != caller.label() { let _ = app.emit_to(l.as_str(), "bookmarks-changed", ()); } }
+}
+
+// ---------------- Pencereler ----------------
+
+#[tauri::command]
+async fn window_new(caller: Webview, app: AppHandle) -> R<()> {
+    only_ui(&caller)?;
+    wins::open(&app, Some(&caller.window()), None, None)
+}
+
+/// Yeni pencerenin arayuzu acildi: icine konacak sekme (yoksa bos pencere)
+#[tauri::command]
+fn window_boot(caller: Webview) -> R<Option<serde_json::Value>> {
+    only_ui(&caller)?;
+    Ok(wins::boot(caller.label()))
+}
+
+#[tauri::command]
+fn session_save(caller: Webview, app: AppHandle, data: serde_json::Value) -> R<()> {
+    only_ui(&caller)?;
+    wins::session_save(&app, caller.label(), data);
+    Ok(())
+}
+
+/// Sekme pencereden sokuldu: "new" yeni pencere, "moved" baska Frost penceresi, "window" pencere tasindi
+#[tauri::command]
+async fn tab_drop(caller: Webview, app: AppHandle, tab: serde_json::Value, solo: bool, fresh: bool) -> R<&'static str> {
+    only_ui(&caller)?;
+    let label = tab["label"].as_str().unwrap_or("");
+    if !label.starts_with("tab-") || (app.get_webview(label).is_some() && wins::owner(label) != caller.label()) { return Err("Sekme bulunamadı".into()); }
+    wins::drop_tab(&app, &caller.window(), tab, solo, fresh)
+}
+
+/// Birakilan sekmeyi bu pencereye alir
+#[tauri::command]
+async fn tab_adopt(caller: Webview, app: AppHandle, label: String, from: String) -> R<serde_json::Value> {
+    only_ui(&caller)?;
+    if !label.starts_with("tab-") || !wins::is_ui(&from) { return Err("Sekme bulunamadı".into()); }
+    if app.get_webview(&label).is_some() && wins::owner(&label) != from { return Err("Sekme bulunamadı".into()); }
+    wins::adopt(&app, &label, caller.label(), &from)
+}
+
+/// Pencere disina cekilen sekmenin imlec yanindaki etiketi
+#[tauri::command]
+fn drag_ghost(caller: Webview, app: AppHandle, title: Option<String>) -> R<()> {
+    only_ui(&caller)?;
+    #[cfg(windows)]
+    ghost::set(&app, title);
+    #[cfg(not(windows))]
+    let _ = (app, title);
+    Ok(())
 }
 
 /// Windows'un dosya penceresi. tauri-plugin-dialog kullanilmaz: her siteye kendi alert/confirm'unu yerlestirip
 /// "emin misin?" sorularini sormadan onaylanmis gosteriyordu.
-fn file_dialog(app: &AppHandle) -> rfd::FileDialog {
+fn file_dialog(caller: &Webview) -> rfd::FileDialog {
     let d = rfd::FileDialog::new();
-    match app.get_window("main") { Some(w) => d.set_parent(&w), None => d }
+    d.set_parent(&caller.window())
 }
 
 #[tauri::command]
-async fn pick_download_dir(caller: Webview, app: AppHandle) -> R<Option<String>> {
+async fn pick_download_dir(caller: Webview) -> R<Option<String>> {
     only_ui(&caller)?;
-    Ok(file_dialog(&app).pick_folder().map(|p| p.display().to_string()))
+    Ok(file_dialog(&caller).pick_folder().map(|p| p.display().to_string()))
 }
 
 // ---------------- Yer imleri ----------------
@@ -154,25 +220,30 @@ fn bookmarks_list(caller: Webview, state: State<'_, AppState>) -> R<Vec<db::Book
 }
 
 #[tauri::command]
-fn bookmark_add(caller: Webview, state: State<'_, AppState>, title: String, url: String) -> R<()> {
+fn bookmark_add(caller: Webview, app: AppHandle, state: State<'_, AppState>, title: String, url: String) -> R<()> {
     only_ui(&caller)?;
     let url = web_url(&url)?;
-    db(&state)?.bookmark_add(title.trim(), &url)
+    db(&state)?.bookmark_add(title.trim(), &url)?;
+    bookmarks_changed(&caller, &app);
+    Ok(())
 }
 
 #[tauri::command]
-fn bookmark_update(caller: Webview, state: State<'_, AppState>, id: i64, title: String, url: String) -> R<()> {
+fn bookmark_update(caller: Webview, app: AppHandle, state: State<'_, AppState>, id: i64, title: String, url: String) -> R<()> {
     only_ui(&caller)?;
     let url = web_url(&url)?;
-    db(&state)?.bookmark_update(id, title.trim(), &url)
+    db(&state)?.bookmark_update(id, title.trim(), &url)?;
+    bookmarks_changed(&caller, &app);
+    Ok(())
 }
 
 #[tauri::command]
-fn bookmark_remove(caller: Webview, state: State<'_, AppState>, id: Option<i64>, url: Option<String>) -> R<()> {
+fn bookmark_remove(caller: Webview, app: AppHandle, state: State<'_, AppState>, id: Option<i64>, url: Option<String>) -> R<()> {
     only_ui(&caller)?;
     let d = db(&state)?;
     if let Some(id) = id { d.bookmark_remove(id)?; }
     if let Some(url) = url { d.bookmark_remove_url(&url)?; }
+    bookmarks_changed(&caller, &app);
     Ok(())
 }
 
@@ -239,24 +310,47 @@ fn closed_remove(caller: Webview, state: State<'_, AppState>, id: i64) -> R<()> 
 
 // ---------------- Indirmeler ----------------
 
+#[cfg(windows)]
 #[tauri::command]
-fn downloads_list(caller: Webview, state: State<'_, AppState>) -> R<Vec<db::Download>> {
+async fn downloads_list(caller: Webview, app: AppHandle) -> R<Vec<downloads::Item>> {
     only_ui(&caller)?;
-    db(&state)?.downloads()
+    downloads::list(&app)
+}
+#[cfg(not(windows))]
+#[tauri::command]
+async fn downloads_list(caller: Webview) -> R<Vec<serde_json::Value>> {
+    only_ui(&caller)?;
+    Ok(Vec::new())
+}
+
+/// pause | resume | cancel | open | reveal | remove
+#[tauri::command]
+async fn download_action(caller: Webview, app: AppHandle, id: i64, action: String) -> R<()> {
+    only_ui(&caller)?;
+    #[cfg(windows)]
+    {
+        match action.as_str() {
+            "pause" | "resume" | "cancel" => return downloads::control(&app, id, &action),
+            "remove" => return downloads::remove(&app, Some(id)),
+            "open" | "reveal" => {}
+            _ => return Err("Bilinmeyen işlem".into()),
+        }
+        let path = downloads::path_of(&app, id)?;
+        if !std::path::Path::new(&path).exists() { return Err("Dosya taşınmış ya da silinmiş".into()); }
+        if action == "reveal" { app.opener().reveal_item_in_dir(&path).map_err(|e| e.to_string()) }
+        else { app.opener().open_path(&path, None::<&str>).map_err(|e| e.to_string()) }
+    }
+    #[cfg(not(windows))]
+    { let _ = (app, id, action); Err("Yalnızca Windows".into()) }
 }
 
 #[tauri::command]
-fn download_open(caller: Webview, app: AppHandle, state: State<'_, AppState>, id: i64, reveal: bool) -> R<()> {
+async fn downloads_folder(caller: Webview, app: AppHandle) -> R<()> {
     only_ui(&caller)?;
-    let d = db(&state)?.download(id)?.ok_or("İndirme bulunamadı")?;
-    if !std::path::Path::new(&d.path).exists() {
-        return Err("Dosya taşınmış ya da silinmiş".into());
-    }
-    if reveal {
-        app.opener().reveal_item_in_dir(&d.path).map_err(|e| e.to_string())
-    } else {
-        app.opener().open_path(&d.path, None::<&str>).map_err(|e| e.to_string())
-    }
+    #[cfg(windows)]
+    return app.opener().open_path(downloads::dir(&app).display().to_string(), None::<&str>).map_err(|e| e.to_string());
+    #[cfg(not(windows))]
+    { let _ = app; Err("Yalnızca Windows".into()) }
 }
 
 // ---------------- Verileri temizleme ----------------
@@ -268,9 +362,8 @@ async fn clear_data(caller: Webview, app: AppHandle, state: State<'_, AppState>,
     #[cfg(windows)]
     {
         webext::clear(&app, cache.unwrap_or(false), cookies);
-        let d = db(&state)?;
-        if history { d.history_clear()?; if let Ok(mut b) = SCREEN.lock() { b.ms = 0; } }
-        if downloads { d.downloads_clear()?; }
+        if history { db(&state)?.history_clear()?; if let Ok(mut b) = SCREEN.lock() { b.ms = 0; } }
+        if downloads { downloads::remove(&app, None)?; }
         Ok(())
     }
     #[cfg(not(windows))]
@@ -336,49 +429,17 @@ async fn perf_memory(caller: Webview) -> R<MemInfo> {
     Ok(MemInfo { bytes, processes })
 }
 
-/// Guncelleme: GitHub'daki son yayinin latest.json dosyasina bakar. Hata olursa sessizce None.
-static PENDING_UPDATE: Mutex<Option<tauri_plugin_updater::Update>> = Mutex::new(None);
-
-#[derive(serde::Serialize)]
-struct UpdateInfo { version: String, notes: String }
-
+/// Hata (internet yok gibi) "güncel" cevabindan ayri doner
 #[tauri::command]
-async fn update_check(caller: Webview, app: AppHandle) -> R<Option<UpdateInfo>> {
+async fn update_check(caller: Webview, app: AppHandle) -> R<Option<updates::Info>> {
     only_ui(&caller)?;
-    use tauri_plugin_updater::UpdaterExt;
-    // Imza anahtari henuz eklenmediyse guncelleme denetlenmez (dogrulanamayan dosya kurulmaz)
-    let has_key = app.config().plugins.0.get("updater").and_then(|u| u.get("pubkey")).and_then(|k| k.as_str()).is_some_and(|k| !k.trim().is_empty());
-    if !has_key { return Ok(None) }
-    let Ok(updater) = app.updater() else { return Ok(None) };
-    match updater.check().await {
-        Ok(Some(u)) => {
-            let info = UpdateInfo { version: u.version.clone(), notes: u.body.clone().unwrap_or_default() };
-            *PENDING_UPDATE.lock().unwrap() = Some(u);
-            Ok(Some(info))
-        }
-        _ => Ok(None),
-    }
+    updates::check(&app).await
 }
 
-/// Indirir, imzayi dogrular, kurulumu sessiz modda baslatir (Frost kapanip yeni surumle acilir)
 #[tauri::command]
 async fn update_install(caller: Webview, app: AppHandle) -> R<()> {
     only_ui(&caller)?;
-    let u = PENDING_UPDATE.lock().unwrap().take().ok_or("Güncelleme bulunamadı")?;
-    let mut got = 0usize;
-    let mut last = std::time::Instant::now();
-    let a = app.clone();
-    u.download_and_install(
-        move |n, total| {
-            got += n;
-            if last.elapsed().as_millis() > 250 {
-                last = std::time::Instant::now();
-                let _ = a.emit_to("main", "update-progress", (got as u64, total.unwrap_or(0)));
-            }
-        },
-        || {},
-    ).await.map_err(|e| e.to_string())?;
-    app.restart();
+    updates::install(&app).await
 }
 
 /// Uyutmadan once sekmenin durumu (ses, yarim video, form, kaydirma)
@@ -445,7 +506,7 @@ fn hidden_remove(caller: Webview, app: AppHandle, state: State<'_, AppState>, id
 
 // ---------- Ekran suresi: yalnizca bu bilgisayarda, gizli sekmeler hic sayilmaz ----------
 #[derive(Default)]
-struct ScreenBuf { last: Option<std::time::Instant>, day: String, host: String, ms: u128 }
+struct ScreenBuf { last: std::collections::HashMap<String, std::time::Instant>, day: String, host: String, ms: u128 }
 static SCREEN: std::sync::LazyLock<Mutex<ScreenBuf>> = std::sync::LazyLock::new(Default::default);
 
 fn screen_flush(app: &AppHandle) {
@@ -466,14 +527,14 @@ fn screen_tick(caller: Webview, app: AppHandle, label: String, host: String, day
     let change = SCREEN.lock().map(|b| b.host != host || b.day != day || b.ms > 60_000).unwrap_or(false);
     if change { screen_flush(&app); }
     #[cfg(windows)]
-    let used = browser::win::in_use(&app, playing);
+    let used = browser::win::in_use(&app, caller.label(), playing);
     #[cfg(not(windows))]
     let used = { let _ = playing; true };
     if let Ok(mut b) = SCREEN.lock() {
         let now = std::time::Instant::now();
         // Bilgisayar uykudan donunce arada gecen sure sayilmaz
-        let ms = b.last.map_or(15_000, |t| now.duration_since(t).as_millis()).min(16_000);
-        b.last = Some(now);
+        let ms = b.last.get(caller.label()).map_or(15_000, |t| now.duration_since(*t).as_millis()).min(16_000);
+        b.last.insert(caller.label().into(), now);
         if used { b.host = host; b.day = day; b.ms += ms; }
     }
     Ok(())
@@ -581,7 +642,7 @@ async fn tab_memory(caller: Webview, app: AppHandle, label: String) -> R<Option<
 #[tauri::command]
 fn perf_suspend(caller: Webview, app: AppHandle, keep: Vec<String>) -> R<()> {
     only_ui(&caller)?;
-    browser::suspend_hidden(&app, &keep);
+    browser::suspend_hidden(&app, caller.label(), &keep);
     Ok(())
 }
 
@@ -620,7 +681,7 @@ fn open_path(caller: Webview, app: AppHandle, path: String) -> R<()> {
 #[tauri::command]
 async fn passwords_import(caller: Webview, app: AppHandle) -> R<Option<usize>> {
     only_ui(&caller)?;
-    let Some(path) = file_dialog(&app).add_filter("CSV", &["csv"]).pick_file() else { return Ok(None) };
+    let Some(path) = file_dialog(&caller).add_filter("CSV", &["csv"]).pick_file() else { return Ok(None) };
     let bytes = std::fs::read(&path).map_err(|_| "Dosya okunamadı".to_string())?;
     let text = String::from_utf8_lossy(&bytes);
     let state = app.state::<AppState>();
@@ -642,16 +703,6 @@ fn passwords_clear(caller: Webview, state: State<'_, AppState>) -> R<()> {
 }
 
 // ---------------- Indirme yonetimi, izinler, cerezler, sayfada bul ----------------
-
-#[tauri::command]
-fn dl_control(caller: Webview, app: AppHandle, id: u64, action: String) -> R<()> {
-    only_ui(&caller)?;
-    #[cfg(windows)]
-    webext::download_control(&app, id, action);
-    #[cfg(not(windows))]
-    let _ = (app, id, action);
-    Ok(())
-}
 
 #[tauri::command]
 fn perm_answer(caller: Webview, app: AppHandle, state: State<'_, AppState>, id: u64, allow: bool, remember: bool, origin: String, kind: String) -> R<()> {
@@ -747,10 +798,10 @@ fn main() {
     tauri::Builder::default()
         // Ikinci kez acilinca (or. baska uygulamada link tiklandi) adresi acik pencereye gonder
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            for url in urls_from_args(&args) {
-                let _ = app.emit_to("main", "open-tab", serde_json::json!({ "url": url, "private": false }));
-            }
-            if let Some(w) = app.get_window("main") {
+            if let Some((label, w)) = wins::last(app) {
+                for url in urls_from_args(&args) {
+                    let _ = app.emit_to(label.as_str(), "open-tab", serde_json::json!({ "url": url, "private": false }));
+                }
                 let _ = w.unminimize();
                 let _ = w.set_focus();
             }
@@ -797,17 +848,17 @@ fn main() {
             browser::low_memory_ui(main.as_ref());
             #[cfg(windows)]
             game::start(app.handle());
+            updates::watch(app.handle());
             Ok(())
         })
-        // Ana pencere kapaninca acik kalan giris pencereleri Frost'u arka planda yasatmasin
-        .on_window_event(|w, e| if w.label() == "main" && matches!(e, tauri::WindowEvent::Destroyed) { screen_flush(w.app_handle()); w.app_handle().exit(0); })
+        .on_window_event(wins::on_event)
         .invoke_handler(tauri::generate_handler![
             tab_create, tab_navigate, resolve_input, tab_action, tab_show, tab_close, tab_zoom,
             settings_get, settings_set, pick_download_dir,
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
-            downloads_list, download_open, clear_data, import_detect, import_run,
-            startup_urls, open_default_apps, dl_control, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, diag_open, tab_state, tab_pip, tab_reader, tab_snapshot, copy_link, hidden_sites, hidden_remove, screen_tick, screen_get, screen_clear, tab_scroll, tab_memory, tab_capture, open_path
+            downloads_list, download_action, downloads_folder, window_new, window_boot, session_save, tab_drop, tab_adopt, drag_ghost, clear_data, import_detect, import_run,
+            startup_urls, open_default_apps, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, diag_open, tab_state, tab_pip, tab_reader, tab_snapshot, copy_link, hidden_sites, hidden_remove, screen_tick, screen_get, screen_clear, tab_scroll, tab_memory, tab_capture, open_path
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use windows::core::{w, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
@@ -32,7 +32,7 @@ unsafe extern "system" fn changed(_: HWINEVENTHOOK, _: u32, hwnd: HWND, _: i32, 
     let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
     let Some(app) = APP.get() else { return };
     if pid_of(hwnd) == std::process::id() {
-        if ACTIVE.swap(false, Ordering::SeqCst) { let _ = app.emit_to("main", "game-mode", serde_json::json!({ "on": false })); }
+        if ACTIVE.swap(false, Ordering::SeqCst) { crate::wins::emit_all(app, "game-mode", serde_json::json!({ "on": false })); }
         return;
     }
     if !ENABLED.load(Ordering::Relaxed) || ACTIVE.load(Ordering::SeqCst) { return; }
@@ -44,12 +44,15 @@ unsafe extern "system" fn changed(_: HWINEVENTHOOK, _: u32, hwnd: HWND, _: i32, 
             let hwnd = HWND(h as *mut _);
             if TURN.load(Ordering::SeqCst) != turn || unsafe { GetForegroundWindow() } != hwnd { return; }
             if !unsafe { is_game(hwnd) } { continue; } // tam ekrana sonradan gecen oyunlar icin bir kez daha bakilir
-            let covered = app.get_window("main").and_then(|w| w.hwnd().ok()).is_none_or(|own| unsafe {
-                IsIconic(own).as_bool() || MonitorFromWindow(own, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) && fills_monitor(hwnd)
-            });
             if TURN.load(Ordering::SeqCst) != turn { return; }
             ACTIVE.store(true, Ordering::SeqCst);
-            let _ = app.emit_to("main", "game-mode", serde_json::json!({ "on": true, "covered": covered }));
+            for (label, win) in crate::wins::all(app) {
+                // Bu Frost penceresi oyunun altinda mi kaldi?
+                let covered = win.hwnd().ok().is_none_or(|own| unsafe {
+                    IsIconic(own).as_bool() || MonitorFromWindow(own, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) && fills_monitor(hwnd)
+                });
+                let _ = app.emit_to(label.as_str(), "game-mode", serde_json::json!({ "on": true, "covered": covered }));
+            }
             return;
         }
     });

@@ -83,6 +83,8 @@ def start(exe, port):
 with sync_playwright() as pw:
     proc = start(EXE, 9222)
     br = pw.chromium.connect_over_cdp("http://127.0.0.1:9222")
+    # playwright indirmeleri kendine ceker; Frost'un kendi yoluna geri verilir
+    br.new_browser_cdp_session().send("Browser.setDownloadBehavior", {"behavior": "default"})
     pump = lambda: br.contexts[0].cookies("http://127.0.0.1")
     pages = lambda: [p for c in br.contexts for p in c.pages]
     label = lambda p: p.evaluate("window.__TAURI__?.webview?.getCurrentWebview?.().label ?? null") if "tauri.localhost" in p.url else None
@@ -135,7 +137,7 @@ with sync_playwright() as pw:
     items = lambda: main.evaluate("[...dls.values()].sort((a,b)=>a.id-b.id).map(d => ({id:d.id, status:d.status, name:dlName(d), received:d.received, total:d.total}))")
     rows = lambda: main.evaluate("invoke('downloads_list').then(l => l.sort((a,b)=>a.id-b.id).map(d => d.status))")
     page = site("/bir"); page.click("#d")
-    until(lambda: items() and items()[0]["received"] > 0); main.evaluate("openInternal('downloads')"); time.sleep(0.8)
+    until(lambda: items() and items()[0]["received"] > 0); main.evaluate("openInternal('downloads')"); time.sleep(0.8); main.set_default_timeout(8000)
     shot("7-indiriliyor")
     main.click('.page .dl [title="Duraklat"]'); ok("duraklatildi", until(lambda: items()[0]["status"] == "paused", 5), items())
     ok("kayitta basarisiz yazmiyor", rows() == ["paused"], rows())

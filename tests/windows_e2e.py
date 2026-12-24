@@ -21,14 +21,18 @@ def shot(name):
     img = ImageGrab.grab(all_screens=True); img.save(OUT / f"{name}.png")
     buf = io.BytesIO(); img.convert("RGB").save(buf, "JPEG", quality=60)
     print(f"IMG {name} {base64.b64encode(buf.getvalue()).decode()}", flush=True)
+pump = lambda: None  # playwright yeni sayfalari ancak bir cagri yapilinca gorur
 def until(fn, secs=15):
-    end = time.time() + secs
+    end, last = time.time() + secs, None
     while time.time() < end:
         try:
             v = fn()
             if v: return v
         except Exception as e: last = e
+        try: pump()
+        except Exception as e: last = e
         time.sleep(0.15)
+    print("     zaman doldu", repr(last)[:300], flush=True)
     return None
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -79,11 +83,14 @@ def start(exe, port):
 with sync_playwright() as pw:
     proc = start(EXE, 9222)
     br = pw.chromium.connect_over_cdp("http://127.0.0.1:9222")
+    pump = lambda: br.contexts[0].cookies("http://127.0.0.1")
     pages = lambda: [p for c in br.contexts for p in c.pages]
     label = lambda p: p.evaluate("window.__TAURI__?.webview?.getCurrentWebview?.().label ?? null") if "tauri.localhost" in p.url else None
     ui = lambda name="main": until(lambda: next((p for p in pages() if label(p) == name), None), 20)
     site = lambda path: until(lambda: next((p for p in pages() if p.url.endswith(path)), None), 20)
     main = ui()
+    if not main:
+        shot("arayuz-yok"); print([p.url for p in pages()], urllib.request.urlopen("http://127.0.0.1:9222/json/list").read().decode()[:3000], flush=True); os._exit(1)
     main.evaluate("invoke('settings_set', {key:'firstRunDone', value:true})"); main.reload(); time.sleep(2)
     main = ui()
     hwnd = until(lambda: windows(proc.pid))[0]

@@ -67,6 +67,18 @@ const DOMAINS: &[&str] = &[
     "triplelift.com", "turn.com", "unityads.unity3d.com", "yieldmo.com", "zedo.com",
 ];
 
+/// Ayni liste WebKit'in icerik suzgeci biciminde. Sayfanin kendisi (document) engellenmez, yalnizca alt istekler.
+#[cfg(target_os = "linux")]
+pub fn webkit_rules() -> String {
+    let rules: Vec<_> = DOMAINS.iter().map(|d| serde_json::json!({
+        "trigger": { "url-filter": format!("^[a-z]+://([^/:]+\\.)?{}[/:]", d.replace('.', "\\.")),
+            "resource-type": ["image", "style-sheet", "script", "font", "raw", "svg-document", "media", "ping", "fetch", "websocket", "other"] },
+        "action": { "type": "block" }
+    })).collect();
+    serde_json::Value::Array(rules).to_string()
+}
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn blocks(host: &str) -> bool {
     if !ENABLED.load(Ordering::Relaxed) { return false; }
     let host = host.trim_end_matches('.').to_ascii_lowercase();

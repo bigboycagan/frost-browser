@@ -63,12 +63,15 @@ pub fn any_webview(app: &AppHandle) -> Option<Webview> {
 pub fn on_event(w: &Window, e: &tauri::WindowEvent) {
     if !is_ui(w.label()) { return; }
     match e {
-        tauri::WindowEvent::Focused(true) => { if let Ok(mut l) = LAST.lock() { *l = w.label().into(); } }
+        tauri::WindowEvent::Focused(on) => {
+            if *on { if let Ok(mut l) = LAST.lock() { *l = w.label().into(); } }
+            #[cfg(target_os = "linux")]
+            focus_changed(w.app_handle());
+        }
         tauri::WindowEvent::Destroyed => {
             let app = w.app_handle();
             let tabs: Vec<String> = OWNER.lock().map(|m| m.iter().filter(|(_, o)| *o == w.label()).map(|(t, _)| t.clone()).collect()).unwrap_or_default();
             for t in &tabs {
-                #[cfg(windows)]
                 crate::downloads::tab_gone(app, t);
                 crate::browser::forget(app, t);
             }
@@ -76,6 +79,8 @@ pub fn on_event(w: &Window, e: &tauri::WindowEvent) {
             if rest.is_empty() {
                 // Acik kalan giris pencereleri Frost'u arka planda yasatmasin
                 crate::screen_flush(app);
+                #[cfg(target_os = "linux")]
+                crate::browser::os::thaw_all();
                 app.exit(0);
                 return;
             }
@@ -85,6 +90,13 @@ pub fn on_event(w: &Window, e: &tauri::WindowEvent) {
         }
         _ => {}
     }
+}
+
+/// Oyun modu icin: Frost'un one gelmesi ya da arkada kalmasi (pencereler arasi geciste araya giren an sayilmaz)
+#[cfg(target_os = "linux")]
+fn focus_changed(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(400)); crate::game::apply(&app); });
 }
 
 // ---------------- Oturum ----------------
@@ -149,8 +161,8 @@ fn under_cursor(app: &AppHandle) -> Option<(String, Window)> {
         let root = GetAncestor(WindowFromPoint(p), GA_ROOT);
         return all(app).into_iter().find(|(_, w)| w.hwnd().is_ok_and(|h| h == root));
     }
-    #[cfg(not(windows))]
-    { let _ = app; None }
+    #[cfg(target_os = "linux")]
+    crate::browser::os::window_at_pointer(app)
 }
 
 /// Ekranin gorev cubugu disinda kalan alani (imlecin bulundugu ekran)
@@ -202,9 +214,13 @@ pub fn open(app: &AppHandle, from: Option<&Window>, payload: Option<Value>, curs
     if let (Some(p), Ok(mut m)) = (payload, BOOT.lock()) { m.insert(label.clone(), p); }
     let mut b = tauri::WebviewWindowBuilder::from_config(app, &conf).map_err(|e| e.to_string())?
         .additional_browser_args(&crate::browser::browser_args());
+    #[cfg(target_os = "linux")]
+    { b = b.extensions_path(crate::browser::os::extension_dir()); }
     if let Some(Some(p)) = crate::browser::PROXY.get() { b = b.proxy_url(p.clone()); }
     let w = b.build().map_err(|e| { if let Ok(mut m) = BOOT.lock() { m.remove(&label); } format!("Pencere açılamadı: {e}") })?;
     crate::browser::low_memory_ui(w.as_ref());
+    #[cfg(target_os = "linux")]
+    crate::browser::os::setup_ui(w.as_ref());
 
     // Boyut: kaynak pencereninki; o ekrani kapliyorsa ekranin dortte ucu
     let at = cursor.or_else(|| app.cursor_position().ok()).unwrap_or_default();
@@ -242,7 +258,6 @@ pub fn adopt(app: &AppHandle, tab: &str, to: &str, from: &str) -> Result<Value, 
         }).map_err(|e| e.to_string())?;
         rx.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| "Sekme taşınamadı".to_string())??;
         set_owner(tab, to);
-        #[cfg(windows)]
         if let Some(wv) = app.get_webview(tab) {
             let (tx, rx) = std::sync::mpsc::channel();
             crate::webext::page_info(&wv, tx);

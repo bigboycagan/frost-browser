@@ -63,6 +63,10 @@
 }
 [data-glass="1"][data-theme="acik"] { --surface: rgba(255,255,255,.6); --toolbar: rgba(255,255,255,.5); --menu: rgba(255,255,255,.66); --tile: rgba(255,255,255,.5); --tile-hover: rgba(255,255,255,.7); }
 
+/* Linux'ta pencere arkasini bulaniklastiran ortak bir efekt yok: cam yuzeyler Frost'un kendi soguk tonlu zemininde durur */
+[data-os="linux"][data-glass="1"] { --bg: linear-gradient(155deg, #33403e, #1b2221 46%, #151a1b); }
+[data-os="linux"][data-glass="1"][data-theme="acik"] { --bg: linear-gradient(155deg, #f3f6f5, #dfe6e4 50%, #cdd8d5); }
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
   height: 100%;
@@ -566,6 +570,33 @@ body.inactive .welcome-light { animation-play-state: paused; }
 .welcome-dots { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; z-index: 1; }
 .welcome-dots span { width: 6px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.45); transition: width 300ms, background-color 300ms; }
 .welcome-dots span.on { width: 18px; background: #fff; }
+/* Linux'ta acilis tek ekrandir: dogrudan adres yazilir, ayarlar altta durur */
+.welcome.one .welcome-panel { place-items: end start; background: radial-gradient(90% 80% at 78% 4%, #dfe8e5 0%, rgba(168,188,183,.72) 26%, rgba(168,188,183,0) 62%), linear-gradient(168deg, #7f9792 0%, #47605d 42%, #1f2c2b 78%, #161f1f 100%); overflow: auto; }
+.welcome.one .welcome-light, .welcome.one .welcome-dots, .welcome.one .welcome-panel::before, .welcome.one .welcome-panel::after { display: none; }
+.welcome.one .welcome-step { width: min(600px, 100%); text-align: left; align-items: stretch; padding: 40px 44px 44px; }
+.welcome.one .welcome-title { font-size: clamp(38px, 5vw, 64px); line-height: 1.04; letter-spacing: -0.025em; }
+.welcome.one .welcome-sub { max-width: none; margin-top: 12px; }
+.go-field { margin-top: 28px; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 6px 0 18px; border-radius: 16px; background: #f7f9f8; color: #1a2322; box-shadow: 0 18px 44px rgba(10, 20, 19, .34); }
+.go-field > svg { width: 18px; height: 18px; opacity: .55; flex-shrink: 0; }
+.go-field input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: inherit; font: 500 17px var(--font-text); letter-spacing: -0.01em; }
+.go-field input:focus-visible { outline: 0; box-shadow: none; }
+.go-field input::placeholder { color: rgba(26, 35, 34, .58); }
+.go-field:focus-within { box-shadow: 0 0 0 3px rgba(255, 255, 255, .5), 0 18px 44px rgba(10, 20, 19, .34); }
+.go-field button { height: 44px; padding: 0 20px; border-radius: 11px; background: #23312f; color: #fff; font-weight: 600; font-size: 14px; transition: transform 100ms ease-out, background-color 120ms; }
+.go-field button:hover { background: #2d3f3c; }
+.go-field button:active { transform: scale(.97); }
+.go-rows { margin-top: 14px; border-radius: 16px; background: rgba(16, 24, 23, .46); padding: 4px 18px; }
+.go-row { display: flex; align-items: center; gap: 16px; min-height: 54px; }
+.go-row + .go-row { border-top: 1px solid rgba(255, 255, 255, .1); }
+.go-row > span { flex: 1; font-size: 14px; font-weight: 500; }
+.go-row select { -webkit-appearance: none; appearance: none; height: 34px; padding: 0 32px 0 12px; border-radius: 9px; border: 0; background: rgba(255, 255, 255, .14) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='none' stroke='%23fff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 3.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 12px center; color: #fff; font: 500 13px var(--font-text); }
+.go-row select option { color: #1a2322; background: #fff; }
+.go-looks { display: flex; gap: 6px; }
+.go-looks button { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 9px; border-radius: 9px; color: rgba(255, 255, 255, .84); font-size: 13px; font-weight: 500; transition: background-color 120ms; }
+.go-looks button:hover { background: rgba(255, 255, 255, .08); }
+.go-looks button[aria-checked="true"] { background: rgba(255, 255, 255, .18); color: #fff; }
+.go-looks i { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .5); }
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) { .go-rows { background: #16201f; } }
 .welcome-foot { text-align: center; font-size: 12px; color: rgba(255, 255, 255, 0.45); padding-top: 14px; }
 
 /* Hafif mod ve erisilebilirlik */
@@ -865,6 +896,39 @@ const I18N = {
   },
 };
 let lang = "tr";
+/* Linux'ta farkli soylenenler */
+const I18N_LINUX = {
+  tr: {
+    "set.schemeAuto": "Sistemle aynı", "set.dlDefault": "İndirilenler klasörü", "set.defaultHint": "Sistem ayarlarında web tarayıcısını buradan değiştirebilirsin.", "set.makeDefault": "Ayarları aç",
+    "perf.hint": "Frost'un ve sayfalarının RAM'deki payı (PSS). Takasa alınmış bellek sayılmaz.",
+    "up.managed": "Yeni sürümler sistem güncellemesiyle gelir.",
+    "newTabKbd": "Yeni sekme (Ctrl+T). Orta tuş seçili metni açar.",
+    "go.title": "Nereye?", "go.sub": "Bir adres yaz ya da bir şey ara. Frost hazır.", "go.ph": "Adres ya da arama", "go.btn": "Aç",
+    "go.engine": "Arama motoru", "go.look": "Görünüm", "go.import": "Yer imleri ve geçmiş", "go.none": "Aktarma", "go.from": (n) => `${n} içinden al`,
+    "go.foot": "Kullanmadığın sekmeler uyur, oyun açılınca Frost kenara çekilir. Verilerin bu bilgisayarda kalır.",
+  },
+  en: {
+    "set.schemeAuto": "Same as the system", "set.dlDefault": "Downloads folder", "set.defaultHint": "You can change the web browser in system settings.", "set.makeDefault": "Open settings",
+    "perf.hint": "The share of RAM (PSS) held by Frost and its pages. Memory moved to swap isn't counted.",
+    "up.managed": "New versions arrive with system updates.",
+    "newTabKbd": "New tab (Ctrl+T). Middle click opens the selected text.",
+    "go.title": "Where to?", "go.sub": "Type an address or search for something. Frost is ready.", "go.ph": "Address or search", "go.btn": "Go",
+    "go.engine": "Search engine", "go.look": "Look", "go.import": "Bookmarks and history", "go.none": "Don't import", "go.from": (n) => `Bring from ${n}`,
+    "go.foot": "Tabs you leave go to sleep, and Frost steps aside when a game starts. Your data stays on this computer.",
+  },
+};
+/* Donen sekme kaldigi gibi uyanir, sayfa yeniden yuklenmez (takas alani varsa) */
+const I18N_COLD = {
+  tr: { "set.sleepHint": "Uyuyan sekmenin belleği sıkıştırılır. Tıklayınca sayfa yeniden yüklenmeden, bıraktığın gibi açılır.", "perf.reduceHint": "Arka plandaki sekmeler uyutulur, tıklayınca bıraktığın gibi açılır." },
+  en: { "set.sleepHint": "A sleeping tab has its memory compressed. Click it and the page is as you left it, without a reload.", "perf.reduceHint": "Background tabs go to sleep and are as you left them when you click." },
+};
+let OS = { os: "windows", managed: false, engine: "", name: "", cold: false };
+const LINUX = () => OS.os === "linux";
+function applyPlatform() {
+  document.documentElement.dataset.os = OS.os;
+  if (!LINUX()) return;
+  for (const l of ["tr", "en"]) Object.assign(I18N[l], I18N_LINUX[l], OS.cold ? I18N_COLD[l] : {});
+}
 const t = (key, ...args) => {
   const v = I18N[lang][key] ?? I18N.tr[key] ?? key;
   return typeof v === "function" ? v(...args) : v;
@@ -1145,7 +1209,7 @@ function renderTabRow(tab) {
   if (tab.pinned) return renderPins();
   const v = views.get(tab.id); if (!v) return;
   const el = v.el;
-  el.classList.toggle("sleeping", tab.kind === "web" && !tab.created && tab !== activeTab());
+  el.classList.toggle("sleeping", tab.kind === "web" && (!tab.created || tab.cold) && tab !== activeTab());
   el.title = tab.kind === "web" ? `${tabTitle(tab)}\n${tab.url}` : tabTitle(tab);
   // Gorunen bir sey degismediyse satiri yeniden kurma: ikon titremesin, donen simge basa sarmasin
   const sig = tabSig(tab);
@@ -1231,7 +1295,7 @@ function tabMemHover(tab, el) {
   clearTimeout(memHoverTimer);
   const base = tabTitle(tab);
   if (tab.kind !== "web") { el.title = base; return; }
-  if (!tab.created) { el.title = `${base}\n${t("mem.asleep")}`; return; }
+  if (!tab.created || tab.cold) { el.title = `${base}\n${t("mem.asleep")}`; return; }
   memHoverTimer = setTimeout(async () => {
     const m = await invoke("tab_memory", { label: tab.label }).catch(() => null);
     if (!m || !m.bytes) { el.title = base; return; }
@@ -1702,6 +1766,7 @@ function drawUpState() {
   btn.classList.toggle("primary", !!upInfo && upState !== "checking");
   el.classList.toggle("bad", upState === "err");
   if (upBusy) return;
+  if (OS.managed) { el.textContent = t("up.managed"); return; }
   el.textContent = upState === "err" ? t("up.err") : upInfo ? t("up.new", upInfo.version) : upState === "none" ? t("up.current", appVersion) : t("up.auto");
 }
 async function checkUpdate() {
@@ -1858,12 +1923,14 @@ async function canSleep(tab) {
   tab.busy = st === undefined || !!(st?.audio || st?.playing);
   if (st === undefined) return false; // sayfa cevap vermedi: durumu bilinmiyorsa uyutma
   if (!st) return true;
+  if (OS.cold) return !(st.audio || st.playing); // sayfa kapanmaz: form ve yarim video oldugu gibi bekler
   if (st.audio || st.playing || st.partial || st.form) return false;
   tab.restoreY = st.y || 0;
   return true;
 }
 const inUse = (tab) => tab === activeTab() || tab === splitPartner(activeTab()) || tab === peek?.tab;
 async function sleepTabSafe(tab) {
+  if (tab.cold) return false;
   // Sorulurken kullanici o sekmeye gecmis olabilir: son anda yeniden bak
   if (inUse(tab) || !(await canSleep(tab)) || inUse(tab)) return false;
   sleepTab(tab);
@@ -1871,6 +1938,12 @@ async function sleepTabSafe(tab) {
 }
 function sleepTab(tab) {
   if (!tab.created) return;
+  if (OS.cold) {
+    tab.cold = true;
+    invoke("tab_suspend", { label: tab.label }).catch(() => { tab.cold = false; });
+    if (ws().tabs.includes(tab)) renderTabRow(tab);
+    return;
+  }
   tab.created = false; tab.loading = false; tab.canBack = tab.canFwd = tab.audio = false;
   invoke("tab_close", { label: tab.label }).catch(() => {});
   tab.label = newLabel();
@@ -2041,6 +2114,7 @@ function renderSpeed(tab) {
 let lastPageTab = null;
 function activate() {
   const tab = activeTab();
+  if (OS.cold) for (const x of [tab, splitPartner(tab)]) if (x?.cold) { x.cold = false; renderTabRow(x); }
   if (speedAbort && tab?.kind !== "speed") { speedAbort.abort(); speedAbort = null; }
   if (tab) tab.lastActive = Date.now();
   renderPage();
@@ -2153,7 +2227,7 @@ function renderToolbar() {
   star.innerHTML = icon(marked ? "starFill" : "star");
   star.classList.toggle("on", marked);
   star.title = t(marked ? "bookmarked" : "bookmarkThis");
-  $("#btn-pip").hidden = !web || !tab.audio || !!tab.error;
+  $("#btn-pip").hidden = LINUX() || !web || !tab.audio || !!tab.error;
   const chip = $("#zoom-chip");
   chip.hidden = !web || tab.zoom === 1;
   if (web) chip.textContent = `${Math.round(tab.zoom * 100)}%`;
@@ -2418,8 +2492,8 @@ function dlRow(d) {
     dlAct(d, "open");
   };
   const acts = h("div", { class: "dl-acts" },
-    d.status === "progress" ? iconBtn("pause", t("dl.pause"), () => dlAct(d, "pause")) : null,
-    d.status === "paused" || d.status === "interrupted" ? iconBtn("play", t("dl.resume"), () => dlAct(d, "resume")) : null,
+    d.status === "progress" && !LINUX() ? iconBtn("pause", t("dl.pause"), () => dlAct(d, "pause")) : null,
+    (d.status === "paused" || d.status === "interrupted") && !LINUX() ? iconBtn("play", t("dl.resume"), () => dlAct(d, "resume")) : null,
     live ? iconBtn("stop", t("dl.cancel"), () => dlAct(d, "cancel")) : null,
     ok ? h("button", { class: "btn dl-open", onclick: open }, t("open")) : null,
     ok ? iconBtn("folder", t("showInFolder"), () => dlAct(d, "reveal")) : null,
@@ -2704,10 +2778,10 @@ function renderSettings(tab) {
 
   section("sec-about", t("set.about"),
     h("div", { class: "row" }, h("div", { class: "grow" }, h("div", { id: "app-version" }, `Frost Browser ${appVersion}`), h("div", { class: "up-state", id: "up-state", role: "status" })),
-      h("button", { class: "btn", id: "up-check", onclick: checkUpdate }, t("up.check"))),
+      h("button", { class: "btn", id: "up-check", hidden: OS.managed, onclick: checkUpdate }, t("up.check"))),
     h("div", { class: "row" }, h("div", { class: "grow" }, h("div", {}, t("diag.title")), h("div", { class: "sub", style: "white-space:normal" }, t("diag.hint"))),
       h("button", { class: "btn", onclick: () => invoke("diag_open").catch(() => {}) }, t("diag.open"))),
-    h("div", { class: "row" }, h("div", { class: "grow" }, t("set.engineName")), h("span", { class: "sub" }, "Microsoft Edge WebView2")),
+    h("div", { class: "row" }, h("div", { class: "grow" }, t("set.engineName")), h("span", { class: "sub" }, OS.engine || "Microsoft Edge WebView2")),
     h("div", { class: "row" }, h("div", { class: "grow" }, h("div", {}, t("set.license")), h("div", { class: "sub", style: "white-space:normal" }, t("set.licenseHint"))), h("span", { class: "sub" }, "MPL-2.0")),
     h("div", { class: "row" }, h("div", { class: "grow" }, t("set.shortcuts")), h("span", { class: "sub", style: "white-space:normal;text-align:right" }, "Ctrl+T · Ctrl+N · Ctrl+W · Ctrl+Shift+T · Ctrl+Shift+N · Ctrl+L · Ctrl+D · Ctrl+H · Ctrl+J · Ctrl+Tab · Ctrl+1–9 · Ctrl+Alt+1–3 · F5 · F11 · Alt+Home")),
   );
@@ -2786,7 +2860,7 @@ async function renderResults() {
       ...(activeTab()?.kind === "web" && !activeTab().error ? [
         [t("reader"), "book", readerMode, "okuma modu reader oku sade"],
         [t(untranslated(activeTab().url) ? "tr.back" : "tr"), "globe", translatePage, "çevir çeviri translate türkçe"],
-        [t("pip"), "pip", miniVideo, "küçük video penceresi mini pip picture"],
+        ...(LINUX() ? [] : [[t("pip"), "pip", miniVideo, "küçük video penceresi mini pip picture"]]),
         ...(activeTab().private ? [] : [[t(activeTab().pinned ? "unpin" : "pin"), "bookmark", () => togglePin(activeTab()), "sabitle sabit pin"]]),
       ] : []),
       [t("split.cmd"), "expand", () => openSplit(null), "split yan"],
@@ -2943,7 +3017,7 @@ function mainMenu(anchor) {
     web && !tab.error ? "-" : null,
     web && !tab.error ? { label: t("reader"), run: readerMode } : null,
     web && !tab.error ? { label: t(untranslated(tab.url) ? "tr.back" : "tr"), run: translatePage } : null,
-    web && !tab.error ? { label: t("pip"), run: miniVideo } : null,
+    web && !tab.error && !LINUX() ? { label: t("pip"), run: miniVideo } : null,
     "-",
     { custom: zoomRow },
     { label: t(document.body.classList.contains("fullscreen") ? "exitFullscreen" : "fullscreen"), kbd: "F11", run: () => toggleFullscreen() },
@@ -3042,6 +3116,7 @@ window.addEventListener("keydown", (e) => {
 /* ---------------- Rust tarafindan gelen olaylar ---------------- */
 listen("tab-event", ({ payload: p }) => {
   const tab = tabByLabel(p.label); if (!tab) return;
+  if (p.kind === "close") return void closeTab(tab.id); // site kendi sekmesini kapatti
   if (p.kind === "loading" && tab.netError && p.url && p.url !== tab.url) { tab.netError = null; tab.error = null; renderPage(); syncView(); }
   if (p.kind === "loading") { tab.loading = true; if (p.url && p.url !== "about:blank") tab.url = p.url; }
   else if (p.kind === "loaded") {
@@ -3101,7 +3176,8 @@ listen("net-error", ({ payload: p }) => {
   updateTab(tab);
   if (tab === activeTab() || tab === splitPartner(activeTab())) { renderPage(); syncView(); }
 });
-listen("open-tab", ({ payload: p }) => openTab({ url: p.url, private: p.private }));
+listen("open-tab", ({ payload: p }) => openTab({ url: p.url, private: p.private }, { activateIt: !p.background }));
+listen("frost-error", ({ payload }) => toast(typeof payload === "string" ? payload : t("genericError"), { error: true }));
 listen("page-command", ({ payload: p }) => runCommand(p.command));
 listen("frost-notice", ({ payload: p }) => toast(t(p.kind, p.detail), { error: p.kind === "blocked" }));
 listen("download", ({ payload: d }) => {
@@ -3216,7 +3292,7 @@ setInterval(() => {
   const limit = Date.now() - minutes * 60_000;
   const current = activeTab();
   for (const tab of allTabs()) {
-    if (tab === current || tab === splitPartner(current) || !tab.created || tab.lastActive > limit) continue;
+    if (tab === current || tab === splitPartner(current) || !tab.created || tab.cold || tab.lastActive > limit) continue;
     sleepTabSafe(tab);
   }
 }, 60_000);
@@ -3299,6 +3375,13 @@ function setTabsTop(on, { animate = true } = {}) {
 $("#tabs-collapse").addEventListener("click", () => { setSetting("tabsTop", true).catch(() => {}); setTabsTop(true); });
 $("#strip-side").addEventListener("click", () => { setSetting("tabsTop", false).catch(() => {}); setTabsTop(false); });
 $("#strip-new").addEventListener("click", (e) => openPalette("new", e.currentTarget));
+/* Linux: yeni sekme dugmesine orta tusla basinca baska bir uygulamada secili metin acilir ya da aranir */
+for (const btn of [$("#new-tab"), $("#strip-new")]) btn.addEventListener("auxclick", async (e) => {
+  if (e.button !== 1 || !LINUX()) return;
+  e.preventDefault();
+  const text = (await invoke("primary_text").catch(() => null))?.trim();
+  if (text) navigate(text.slice(0, 2000), { mode: "new" });
+});
 $("#strip-private").addEventListener("click", (e) => openPalette("private", e.currentTarget));
 for (const name of ["buildTabs", "renderTabRow", "updateTab", "activate", "switchWorkspace"]) {
   const orig = globalThis[name];
@@ -3327,8 +3410,35 @@ $("#resize-handle").addEventListener("pointerdown", (e) => {
 /* =========================================================
    Ilk acilis
    ========================================================= */
+/* Linux acilisi: Frost sistemle birlikte gelir, tanitim yerine dogrudan ise baslanir */
+function renderStart() {
+  const panel = $("#welcome-panel"), typed = $(".go-field input", panel)?.value ?? "";
+  $("#welcome").classList.add("one");
+  const input = h("input", { type: "text", value: typed, placeholder: t("go.ph"), "aria-label": t("go.ph"), autocomplete: "off", spellcheck: "false" });
+  const start = () => finishWelcome(input.value.trim());
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); start(); } });
+  const pick = (label, items, value, set) => h("label", { class: "go-row" }, h("span", {}, label),
+    h("select", { onchange: (e) => set(e.target.value) }, ...items.map(([v, name]) => h("option", { value: v, selected: v === value }, name))));
+  const looks = h("div", { class: "go-looks", role: "radiogroup", "aria-label": t("go.look") });
+  const drawLooks = () => looks.replaceChildren(...[["siyah", "#050506"], ["liquid", "linear-gradient(135deg,#5f7571,#1b2221)"], ["acik", "#f4f6f5"]].map(([id, bg]) =>
+    h("button", { role: "radio", "aria-checked": String(welcome.theme === id), onclick: () => { welcome.theme = id; drawLooks(); } }, h("i", { style: `background:${bg}` }), t(`theme.${id}`))));
+  drawLooks();
+  const rows = h("div", { class: "go-rows" }, pick(t("go.engine"), Object.entries(ENGINES), welcome.engine, (v) => { welcome.engine = v; }), h("div", { class: "go-row" }, h("span", {}, t("go.look")), looks));
+  const addImport = () => {
+    if (welcome.sources?.length) rows.prepend(pick(t("go.import"), [["", t("go.none")], ...welcome.sources.map((x) => [x.id, t("go.from", x.name)])], welcome.source ?? "", (v) => { welcome.source = v; }));
+  };
+  if (welcome.sources) addImport();
+  else invoke("import_detect").then((list) => { welcome.sources = list ?? []; if (rows.isConnected) addImport(); }).catch(() => { welcome.sources = []; });
+  const step = h("div", { class: "welcome-step" }, h("div", { class: "welcome-mark", html: icon("mark") }), h("h1", { class: "welcome-title" }, t("go.title")), h("p", { class: "welcome-sub" }, t("go.sub")),
+    h("div", { class: "go-field", html: icon("search") }, input, h("button", { onclick: start }, t("go.btn"))), rows);
+  $(".welcome-foot").textContent = t("go.foot");
+  const old = $(".welcome-step", panel);
+  if (old) old.replaceWith(step); else { panel.append(step); enterWelcome(step, true, 1); }
+  input.focus({ preventScroll: true });
+}
 const welcome = { step: 0, engine: "google", theme: "siyah", sources: null, source: null, bm: true, hist: true };
 function renderWelcome() {
+  if (LINUX()) return renderStart();
   const panel = $("#welcome-panel");
   const step = h("div", { class: "welcome-step" });
   const next = (label, onclick) => h("button", { class: "welcome-next" + (label ? " text" : ""), "aria-label": label || t("go"), onclick, html: label ? "" : icon("arrow") }, label || null);
@@ -3416,7 +3526,7 @@ function enterWelcome(step, first, dir) {
   path.animate([{ strokeDasharray: "0 1", opacity: 0 }, { opacity: 1, offset: 0.15 }, { strokeDasharray: "1 0", opacity: 1 }], { duration: 1300, easing: "cubic-bezier(.4,0,.2,1)" });
   if (first) $("#welcome-panel").animate([{ opacity: 0, transform: "scale(.985)" }, { opacity: 1, transform: "none" }], { duration: 900, easing: ease });
 }
-async function finishWelcome() {
+async function finishWelcome(goTo) {
   await Promise.all([setSetting("searchEngine", welcome.engine), setSetting("theme", welcome.theme), setSetting("lang", lang)]).catch(() => {});
   await setSetting("firstRunDone", true).catch(() => {});
   applyTheme();
@@ -3424,6 +3534,13 @@ async function finishWelcome() {
   const el = $("#welcome");
   // Tarayici arkada hazirlanir, karsilama onun uzerinden acilarak kaybolur
   startBrowser(true);
+  if (typeof goTo === "string" && goTo) navigate(goTo);
+  // Kurulumdan once tiklanmis bir link Frost'u actiysa o da gelir
+  if (LINUX()) invoke("startup_urls").then((urls) => (urls ?? []).forEach((url) => openTab({ url }))).catch(() => {});
+  if (LINUX() && welcome.source) {
+    call("import_run", { id: welcome.source, bookmarks: true, history: true })
+      .then(async (r) => { toast(t("set.imported", r.bookmarks, r.history)); await loadBookmarks(); renderToolbar(); }).catch(() => {});
+  }
   const done = () => { el.hidden = true; $(".welcome-step", el)?.remove(); welcome.shown = undefined; syncView(); };
   el.style.pointerEvents = "none";
   const out = animate(el, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(1.03)" }], 420);
@@ -3485,6 +3602,8 @@ function startBrowser(fresh) {
 async function init() {
   hydrateIcons();
   settings = (await invoke("settings_get").catch(() => null)) ?? {};
+  OS = (await invoke("platform").catch(() => null)) ?? OS;
+  applyPlatform();
   lang = S("lang");
   appVersion = (await TAURI?.app?.getVersion?.().catch(() => "")) ?? "";
   invoke("settings_set", { key: "adblock", value: !!S("adblock") }).catch(() => {});
@@ -3513,6 +3632,7 @@ async function init() {
   }
   startBrowser(false);
   (await invoke("startup_urls").catch(() => null) ?? []).forEach((url) => openTab({ url }));
+  if (await invoke("startup_action").catch(() => null) === "private") openTab({ private: true });
 }
 init();
 </script>

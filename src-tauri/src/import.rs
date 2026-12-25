@@ -36,15 +36,21 @@ fn candidates() -> Vec<Candidate> {
     }
     #[cfg(not(windows))]
     {
+        // Dagitim paketi ve Flatpak ayri klasor kullanir: ikisine de bakilir
         let home = env_path("HOME").unwrap_or_default();
-        let cfg = home.join(".config");
-        let chromium = |p: &Path| chromium_profiles(p);
-        list.push(Candidate { id: "chrome", name: "Google Chrome", kind: Kind::Chromium, dirs: chromium(&cfg.join("google-chrome")) });
-        list.push(Candidate { id: "chromium", name: "Chromium", kind: Kind::Chromium, dirs: chromium(&cfg.join("chromium")) });
-        list.push(Candidate { id: "edge", name: "Microsoft Edge", kind: Kind::Chromium, dirs: chromium(&cfg.join("microsoft-edge")) });
-        list.push(Candidate { id: "opera", name: "Opera", kind: Kind::Chromium, dirs: chromium(&cfg.join("opera")) });
-        list.push(Candidate { id: "brave", name: "Brave", kind: Kind::Chromium, dirs: chromium(&cfg.join("BraveSoftware/Brave-Browser")) });
-        list.push(Candidate { id: "firefox", name: "Firefox", kind: Kind::Firefox, dirs: firefox_profiles(&home.join(".mozilla/firefox")) });
+        let cfg = env_path("XDG_CONFIG_HOME").filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config"));
+        let app = |id: &str| home.join(".var/app").join(id);
+        let chromium = |own: &str, flatpak: &str| [cfg.join(own), app(flatpak).join("config").join(own)].iter().flat_map(|p| chromium_profiles(p)).collect::<Vec<_>>();
+        list.push(Candidate { id: "chrome", name: "Google Chrome", kind: Kind::Chromium, dirs: chromium("google-chrome", "com.google.Chrome") });
+        list.push(Candidate { id: "chromium", name: "Chromium", kind: Kind::Chromium, dirs: chromium("chromium", "org.chromium.Chromium") });
+        list.push(Candidate { id: "edge", name: "Microsoft Edge", kind: Kind::Chromium, dirs: chromium("microsoft-edge", "com.microsoft.Edge") });
+        list.push(Candidate { id: "opera", name: "Opera", kind: Kind::Chromium, dirs: chromium("opera", "com.opera.Opera") });
+        list.push(Candidate { id: "operagx", name: "Opera GX", kind: Kind::Chromium, dirs: chromium("opera-gx", "com.opera.opera-gx") });
+        list.push(Candidate { id: "brave", name: "Brave", kind: Kind::Chromium, dirs: chromium("BraveSoftware/Brave-Browser", "com.brave.Browser") });
+        list.push(Candidate { id: "vivaldi", name: "Vivaldi", kind: Kind::Chromium, dirs: chromium("vivaldi", "com.vivaldi.Vivaldi") });
+        // Yeni Firefox profilini ~/.config altinda acar, eskiler ~/.mozilla'da kalir
+        let fox = [cfg.join("mozilla/firefox"), home.join(".mozilla/firefox"), app("org.mozilla.firefox").join("config/mozilla/firefox"), app("org.mozilla.firefox").join(".mozilla/firefox")];
+        list.push(Candidate { id: "firefox", name: "Firefox", kind: Kind::Firefox, dirs: fox.iter().flat_map(|p| firefox_profiles(p)).collect() });
     }
     list
 }

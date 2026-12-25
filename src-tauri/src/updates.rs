@@ -1,4 +1,4 @@
-//! Guncelleme: GitHub'daki son yayinin latest.json dosyasina bakar.
+//! Guncelleme: Windows GitHub'daki son yayinin latest.json dosyasina, Linux kendi kanalina bakar.
 //! Acilista, sonra Frost acik kaldikca yarim saatte bir denetler; yeni surum cikinca haber verir.
 
 use crate::{diag, wins, AppState};
@@ -18,8 +18,7 @@ pub async fn check(app: &AppHandle) -> Result<Option<Info>, String> {
     // Imza anahtari yoksa dogrulanamayan dosya kurulmaz
     let has_key = app.config().plugins.0.get("updater").and_then(|u| u.get("pubkey")).and_then(|k| k.as_str()).is_some_and(|k| !k.trim().is_empty());
     if !has_key { return Err("no key".into()); }
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let res = tokio::time::timeout(Duration::from_secs(20), updater.check()).await.map_err(|_| "timeout".to_string()).and_then(|r| r.map_err(|e| e.to_string()));
+    let res = ask(app).await;
     match res {
         Ok(Some(u)) => {
             let info = Info { version: u.version.clone(), notes: u.body.clone().unwrap_or_default() };
@@ -31,9 +30,35 @@ pub async fn check(app: &AppHandle) -> Result<Option<Info>, String> {
     }
 }
 
+#[cfg(windows)]
+async fn ask(app: &AppHandle) -> Result<Option<Update>, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    tokio::time::timeout(Duration::from_secs(20), updater.check()).await.map_err(|_| "timeout".to_string()).and_then(|r| r.map_err(|e| e.to_string()))
+}
+
+/// Linux surumleri Windows'takilerden ayri cikar. Adresler sirayla denenir: once Frost'un sitesi, olmazsa GitHub'daki "linux" yayini.
+/// Eklentinin kendi sirasi kullanilmaz: site JSON yerine bir sayfa dondururse ikinci adrese hic gecmiyor.
+#[cfg(target_os = "linux")]
+async fn ask(app: &AppHandle) -> Result<Option<Update>, String> {
+    let urls: Vec<url::Url> = app.config().plugins.0.get("updater").and_then(|u| u.get("endpoints")).and_then(|e| e.as_array())
+        .into_iter().flatten().filter_map(|u| url::Url::parse(u.as_str()?).ok()).collect();
+    let mut last = "no endpoint".to_string();
+    for u in urls {
+        let updater = app.updater_builder().endpoints(vec![u]).and_then(|b| b.build()).map_err(|e| e.to_string())?;
+        match tokio::time::timeout(Duration::from_secs(12), updater.check()).await {
+            Ok(Ok(found)) => return Ok(found),
+            Ok(Err(e)) => last = e.to_string(),
+            Err(_) => last = "timeout".into(),
+        }
+    }
+    Err(last)
+}
+
 /// Indirir, imzayi dogrular, kurulumu baslatir (Frost kapanip yeni surumle acilir)
 pub async fn install(app: &AppHandle) -> Result<(), String> {
     use std::sync::atomic::Ordering::SeqCst;
+    #[cfg(target_os = "linux")]
+    if crate::sys::managed() { return Err("Bu sistemde Frost, sistem güncellemesiyle yenilenir".into()); }
     let u = FOUND.lock().ok().and_then(|f| f.clone()).ok_or("Güncelleme bulunamadı")?;
     if BUSY.swap(true, SeqCst) { return Ok(()); }
     let (a, mut got, mut last) = (app.clone(), 0usize, std::time::Instant::now());
@@ -48,6 +73,8 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
         || {},
     ).await;
     BUSY.store(false, SeqCst);
+    #[cfg(target_os = "linux")]
+    crate::browser::os::thaw_all();
     if let Err(e) = res { diag::log(&format!("guncelleme kurulamadi: {e}")); return Err(e.to_string()); }
     app.restart();
 }
@@ -59,6 +86,9 @@ fn snoozed(app: &AppHandle, version: &str) -> bool {
 }
 
 pub fn watch(app: &AppHandle) {
+    // Salt okunur sistemlerde (LUK OS) yeni surum sistem guncellemesiyle gelir: Frost kendisi sormaz
+    #[cfg(target_os = "linux")]
+    if crate::sys::managed() { return; }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut told = String::new();
@@ -82,8 +112,19 @@ pub fn watch(app: &AppHandle) {
 fn notify(app: &AppHandle, version: &str) {
     if let Err(e) = toast(app, version) { diag::log(&format!("bildirim gosterilemedi: {e}")); }
 }
-#[cfg(not(windows))]
-fn notify(_: &AppHandle, _: &str) {}
+#[cfg(target_os = "linux")]
+fn notify(app: &AppHandle, version: &str) {
+    let en = app.state::<AppState>().db.lock().ok().and_then(|d| d.setting_str("lang")).as_deref() == Some("en");
+    let (title, body, open, go) = if en { (format!("Frost {version} is out"), "Download it now, it takes a few seconds.", "Open Frost", "Update now") }
+        else { (format!("Yeni sürüm var: Frost {version}"), "Hemen indir, birkaç saniye sürer.", "Frost'u aç", "Hemen güncelle") };
+    let a = app.clone();
+    crate::sys::notify(title, body.into(), (open.into(), go.into()), move |go| {
+        let Some((l, w)) = wins::last(&a) else { return };
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        if go { let _ = a.emit_to(l.as_str(), "update-go", ()); }
+    });
+}
 
 /// Windows bildirimi. tauri-plugin-notification kullanilmaz: sitelerin kendi Notification'ini degistiriyor.
 #[cfg(windows)]

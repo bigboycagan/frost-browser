@@ -6,19 +6,21 @@ mod adblock;
 mod browser;
 mod db;
 mod diag;
-#[cfg(windows)]
 mod downloads;
-#[cfg(windows)]
+#[cfg_attr(target_os = "linux", path = "linux/ghost.rs")]
 mod ghost;
-#[cfg(windows)]
+#[cfg_attr(target_os = "linux", path = "linux/game.rs")]
 mod game;
 mod import;
 mod passwords;
 mod updates;
-#[cfg(windows)]
+#[cfg_attr(target_os = "linux", path = "linux/webext.rs")]
 mod webext;
 mod urls;
 mod wins;
+#[cfg(target_os = "linux")]
+#[path = "linux/sys.rs"]
+mod sys;
 
 use browser::Bounds;
 use db::Db;
@@ -110,11 +112,14 @@ fn settings_set(caller: Webview, app: AppHandle, state: State<'_, AppState>, key
     if key.is_empty() || key.len() > 64 || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("Geçersiz ayar".into());
     }
-    if key == "adblock" { adblock::set_enabled(value.as_bool().unwrap_or(true)); }
+    if key == "adblock" {
+        adblock::set_enabled(value.as_bool().unwrap_or(true));
+        #[cfg(target_os = "linux")]
+        webext::refresh_filters(&app);
+    }
     if key == "perfMode" { browser::SIMPLE.store(value.as_str() == Some("sade"), std::sync::atomic::Ordering::Relaxed); }
     if key == "popupBlock" { adblock::POPUPS.store(value.as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed); }
     if key == "cookieBanners" { adblock::COOKIE_BANNERS.store(value.as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed); }
-    #[cfg(windows)]
     if key == "gameMode" { game::ENABLED.store(value.as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed); }
     if key == "proxy" {
         if let Some(s) = value.as_str() {
@@ -186,14 +191,11 @@ async fn tab_adopt(caller: Webview, app: AppHandle, label: String, from: String)
 #[tauri::command]
 fn drag_ghost(caller: Webview, app: AppHandle, title: Option<String>) -> R<()> {
     only_ui(&caller)?;
-    #[cfg(windows)]
     ghost::set(&app, title);
-    #[cfg(not(windows))]
-    let _ = (app, title);
     Ok(())
 }
 
-/// Windows'un dosya penceresi. tauri-plugin-dialog kullanilmaz: her siteye kendi alert/confirm'unu yerlestirip
+/// Isletim sisteminin dosya penceresi (Linux'ta xdg masaustu portali). tauri-plugin-dialog kullanilmaz: her siteye kendi alert/confirm'unu yerlestirip
 /// "emin misin?" sorularini sormadan onaylanmis gosteriyordu.
 fn file_dialog(caller: &Webview) -> rfd::FileDialog {
     let d = rfd::FileDialog::new();
@@ -310,47 +312,32 @@ fn closed_remove(caller: Webview, state: State<'_, AppState>, id: i64) -> R<()> 
 
 // ---------------- Indirmeler ----------------
 
-#[cfg(windows)]
 #[tauri::command]
 async fn downloads_list(caller: Webview, app: AppHandle) -> R<Vec<downloads::Item>> {
     only_ui(&caller)?;
     downloads::list(&app)
-}
-#[cfg(not(windows))]
-#[tauri::command]
-async fn downloads_list(caller: Webview) -> R<Vec<serde_json::Value>> {
-    only_ui(&caller)?;
-    Ok(Vec::new())
 }
 
 /// pause | resume | cancel | open | reveal | remove
 #[tauri::command]
 async fn download_action(caller: Webview, app: AppHandle, id: i64, action: String) -> R<()> {
     only_ui(&caller)?;
-    #[cfg(windows)]
-    {
-        match action.as_str() {
-            "pause" | "resume" | "cancel" => return downloads::control(&app, id, &action),
-            "remove" => return downloads::remove(&app, Some(id)),
-            "open" | "reveal" => {}
-            _ => return Err("Bilinmeyen işlem".into()),
-        }
-        let path = downloads::path_of(&app, id)?;
-        if !std::path::Path::new(&path).exists() { return Err("Dosya taşınmış ya da silinmiş".into()); }
-        if action == "reveal" { app.opener().reveal_item_in_dir(&path).map_err(|e| e.to_string()) }
-        else { app.opener().open_path(&path, None::<&str>).map_err(|e| e.to_string()) }
+    match action.as_str() {
+        "pause" | "resume" | "cancel" => return downloads::control(&app, id, &action),
+        "remove" => return downloads::remove(&app, Some(id)),
+        "open" | "reveal" => {}
+        _ => return Err("Bilinmeyen işlem".into()),
     }
-    #[cfg(not(windows))]
-    { let _ = (app, id, action); Err("Yalnızca Windows".into()) }
+    let path = downloads::path_of(&app, id)?;
+    if !std::path::Path::new(&path).exists() { return Err("Dosya taşınmış ya da silinmiş".into()); }
+    if action == "reveal" { app.opener().reveal_item_in_dir(&path).map_err(|e| e.to_string()) }
+    else { app.opener().open_path(&path, None::<&str>).map_err(|e| e.to_string()) }
 }
 
 #[tauri::command]
 async fn downloads_folder(caller: Webview, app: AppHandle) -> R<()> {
     only_ui(&caller)?;
-    #[cfg(windows)]
-    return app.opener().open_path(downloads::dir(&app).display().to_string(), None::<&str>).map_err(|e| e.to_string());
-    #[cfg(not(windows))]
-    { let _ = app; Err("Yalnızca Windows".into()) }
+    app.opener().open_path(downloads::dir(&app).display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
 // ---------------- Verileri temizleme ----------------
@@ -359,28 +346,10 @@ async fn downloads_folder(caller: Webview, app: AppHandle) -> R<()> {
 async fn clear_data(caller: Webview, app: AppHandle, state: State<'_, AppState>, history: bool, cookies: bool, downloads: bool, cache: Option<bool>) -> R<()> {
     only_ui(&caller)?;
     // Cerez ve onbellek ayri ayri temizlenir (WebView2 ClearBrowsingData)
-    #[cfg(windows)]
-    {
-        webext::clear(&app, cache.unwrap_or(false), cookies);
-        if history { db(&state)?.history_clear()?; if let Ok(mut b) = SCREEN.lock() { b.ms = 0; } }
-        if downloads { downloads::remove(&app, None)?; }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = cache;
-        {
-            let d = db(&state)?;
-            if history { d.history_clear()?; if let Ok(mut b) = SCREEN.lock() { b.ms = 0; } }
-            if downloads { d.downloads_clear()?; }
-        }
-        if cookies {
-            // Tum sekmeler ayni WebView2 profilini paylasir: cerezler, onbellek, site verileri
-            caller.clear_all_browsing_data().map_err(|e| format!("Çerezler temizlenemedi: {e}"))?;
-            let _ = app;
-        }
-        Ok(())
-    }
+    webext::clear(&app, cache.unwrap_or(false), cookies);
+    if history { db(&state)?.history_clear()?; if let Ok(mut b) = SCREEN.lock() { b.ms = 0; } }
+    if downloads { downloads::remove(&app, None)?; }
+    Ok(())
 }
 
 // ---------------- Diger tarayicilardan aktarma ----------------
@@ -410,6 +379,35 @@ fn urls_from_args(args: &[String]) -> Vec<String> {
         let u = url::Url::parse(a.trim_matches('"')).ok()?;
         matches!(u.scheme(), "http" | "https").then(|| u.to_string())
     }).collect()
+}
+
+/// Arayuzun bilmesi gerekenler: Linux'ta karsilama ekrani, yazilar ve bazi dugmeler farklidir.
+/// managed: Frost isletim sistemiyle birlikte guncellenir, kendini guncellemez.
+/// cold: uyuyan sekme kapatilmaz, bellegi takasa (zram) alinip durdurulur.
+#[derive(serde::Serialize)]
+struct Platform { os: &'static str, managed: bool, engine: String, name: String, cold: bool }
+
+#[tauri::command]
+fn platform(caller: Webview) -> R<Platform> {
+    only_ui(&caller)?;
+    #[cfg(target_os = "linux")]
+    return Ok(Platform { os: "linux", managed: sys::managed(), engine: sys::engine(), name: sys::os_name(), cold: sys::has_swap() });
+    #[cfg(not(target_os = "linux"))]
+    Ok(Platform { os: "windows", managed: false, engine: String::new(), name: String::new(), cold: false })
+}
+
+/// Masaustu simgesinin sag tik menusundeki eylemler: "--new-window", "--private"
+fn action_from_args(args: &[String]) -> Option<&'static str> {
+    args.iter().skip(1).find_map(|a| match a.as_str() { "--new-window" => Some("window"), "--private" => Some("private"), _ => None })
+}
+
+#[tauri::command]
+fn startup_action(caller: Webview) -> R<Option<&'static str>> {
+    only_ui(&caller)?;
+    // Ilk pencere zaten acildi; ikinci bir pencereye gerek yok
+    static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) { return Ok(None); }
+    Ok(action_from_args(&std::env::args().collect::<Vec<_>>()).filter(|a| *a == "private"))
 }
 
 #[tauri::command]
@@ -447,33 +445,23 @@ async fn update_install(caller: Webview, app: AppHandle) -> R<()> {
 async fn tab_state(caller: Webview, app: AppHandle, label: String) -> R<Option<serde_json::Value>> {
     // Hata = durum bilinmiyor (sayfa cevap vermedi): arayuz bu sekmeyi uyutmaz
     only_ui(&caller)?;
-    #[cfg(windows)]
-    {
-        let Some(wv) = app.get_webview(&label).filter(|_| label.starts_with("tab-")) else { return Ok(None) };
-        let (tx, rx) = std::sync::mpsc::channel();
-        webext::tab_state(&wv, tx);
-        return tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(1500)))
-            .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string());
-    }
-    #[cfg(not(windows))]
-    { let _ = (app, label); Ok(None) }
+    let Some(wv) = app.get_webview(&label).filter(|_| label.starts_with("tab-")) else { return Ok(None) };
+    let (tx, rx) = std::sync::mpsc::channel();
+    webext::tab_state(&wv, tx);
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(1500)))
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
 /// Gorunen sekmenin o anki goruntusu (JPEG). Diske yazilmaz.
 #[tauri::command]
 async fn tab_snapshot(caller: Webview, app: AppHandle, label: String, screen: Option<bool>) -> R<tauri::ipc::Response> {
     only_ui(&caller)?;
-    #[cfg(windows)]
-    {
-        let wv = app.get_webview(&label).filter(|_| label.starts_with("tab-")).ok_or("Sekme bulunamadı")?;
-        let (tx, rx) = std::sync::mpsc::channel();
-        if screen == Some(true) { browser::win::snapshot_screen(&wv, tx) } else { browser::win::snapshot_jpeg(&wv, tx) }
-        let img = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(400)))
-            .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-        return img.map(tauri::ipc::Response::new).ok_or_else(|| "Görüntü alınamadı".to_string());
-    }
-    #[cfg(not(windows))]
-    { let _ = (app, label, screen); Err("Yalnızca Windows".into()) }
+    let wv = app.get_webview(&label).filter(|_| label.starts_with("tab-")).ok_or("Sekme bulunamadı")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    if screen == Some(true) { browser::os::snapshot_screen(&wv, tx) } else { browser::os::snapshot_jpeg(&wv, tx) }
+    let img = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_millis(400)))
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    img.map(tauri::ipc::Response::new).ok_or_else(|| "Görüntü alınamadı".to_string())
 }
 
 /// Linki takip kodlarindan arindirip panoya yazar
@@ -481,10 +469,7 @@ async fn tab_snapshot(caller: Webview, app: AppHandle, label: String, screen: Op
 fn copy_link(caller: Webview, app: AppHandle, url: String) -> R<()> {
     only_ui(&caller)?;
     let clean = urls::strip_tracking(&url);
-    #[cfg(windows)]
-    return webext::copy_text(&app, &clean);
-    #[cfg(not(windows))]
-    { let _ = (app, clean); Err("Yalnızca Windows".into()) }
+    webext::copy_text(&app, &clean)
 }
 
 #[tauri::command]
@@ -497,10 +482,7 @@ fn hidden_sites(caller: Webview, state: State<'_, AppState>) -> R<Vec<(String, i
 fn hidden_remove(caller: Webview, app: AppHandle, state: State<'_, AppState>, id: Option<i64>, origin: Option<String>) -> R<()> {
     only_ui(&caller)?;
     db(&state)?.hidden_remove(id, origin.as_deref())?;
-    #[cfg(windows)]
     webext::refresh_hidden(&app);
-    #[cfg(not(windows))]
-    let _ = app;
     Ok(())
 }
 
@@ -526,10 +508,7 @@ fn screen_tick(caller: Webview, app: AppHandle, label: String, host: String, day
     if host.is_empty() || host.len() > 253 || !valid_day(&day) || browser::is_private(&app, &label) { return Ok(()); }
     let change = SCREEN.lock().map(|b| b.host != host || b.day != day || b.ms > 60_000).unwrap_or(false);
     if change { screen_flush(&app); }
-    #[cfg(windows)]
-    let used = browser::win::in_use(&app, caller.label(), playing);
-    #[cfg(not(windows))]
-    let used = { let _ = playing; true };
+    let used = browser::os::in_use(&app, caller.label(), playing);
     if let Ok(mut b) = SCREEN.lock() {
         let now = std::time::Instant::now();
         // Bilgisayar uykudan donunce arada gecen sure sayilmaz
@@ -558,15 +537,10 @@ fn screen_clear(caller: Webview, state: State<'_, AppState>) -> R<()> {
 /// Sayfada betik calistirir ve sonucunu metin olarak dondurur. "gesture": site bunu kullanici tiklamasi sayar (kucuk video penceresi sart kosar)
 async fn page_eval(app: &AppHandle, label: &str, js: String, gesture: bool) -> R<String> {
     let wv = app.get_webview(label).filter(|_| label.starts_with("tab-")).ok_or("Sekme bulunamadı")?;
-    #[cfg(windows)]
-    {
-        let (tx, rx) = std::sync::mpsc::channel();
-        webext::evaluate(&wv, js, gesture, tx);
-        return tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(6)))
-            .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string());
-    }
-    #[cfg(not(windows))]
-    { let _ = (wv, js, gesture); Err("Yalnızca Windows".into()) }
+    let (tx, rx) = std::sync::mpsc::channel();
+    webext::evaluate(&wv, js, gesture, tx);
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(6)))
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
 /// Videoyu her seyin ustunde duran kucuk pencereye alir ya da geri koyar: "on" | "off" | "none"
@@ -610,33 +584,34 @@ struct TabMem { bytes: u64, shared: usize }
 #[tauri::command]
 async fn tab_memory(caller: Webview, app: AppHandle, label: String) -> R<Option<TabMem>> {
     only_ui(&caller)?;
-    #[cfg(windows)]
-    {
-        use std::time::Duration;
-        let tabs: Vec<_> = app.webviews().into_iter().filter(|(l, _)| l.starts_with("tab-")).map(|(_, w)| w).collect();
-        if !tabs.iter().any(|w| w.label() == label) { return Ok(None) }
-        let (tx, rx) = std::sync::mpsc::channel();
-        for w in &tabs { webext::frame_id(w, tx.clone()); }
-        let n = tabs.len();
-        let (ptx, prx) = std::sync::mpsc::channel();
-        webext::process_frames(&app, ptx);
-        let res = tauri::async_runtime::spawn_blocking(move || {
-            let mut ids = std::collections::HashMap::new();
-            for _ in 0..n { if let Ok((l, id)) = rx.recv_timeout(Duration::from_millis(1500)) { ids.insert(l, id); } }
-            let procs = prx.recv_timeout(Duration::from_millis(2000)).unwrap_or_default();
-            let mine = *ids.get(&label)?;
-            if mine == 0 { return None }
-            let my_procs: Vec<&(u32, Vec<u32>)> = procs.iter().filter(|(_, tops)| tops.contains(&mine)).collect();
-            if my_procs.is_empty() { return None }
-            let bytes = my_procs.iter().map(|(pid, _)| browser::win::private_ws(*pid)).sum();
-            // Ana cercevenin islemini paylasan diger sekmeler
-            let shared = ids.iter().filter(|(l, id)| **l != label && my_procs.iter().any(|(_, tops)| tops.contains(id))).count();
-            Some(TabMem { bytes, shared })
-        }).await.map_err(|e| e.to_string())?;
-        return Ok(res);
-    }
-    #[cfg(not(windows))]
-    { let _ = (app, label); Ok(None) }
+    use std::time::Duration;
+    let tabs: Vec<_> = app.webviews().into_iter().filter(|(l, _)| l.starts_with("tab-")).map(|(_, w)| w).collect();
+    if !tabs.iter().any(|w| w.label() == label) { return Ok(None) }
+    let (tx, rx) = std::sync::mpsc::channel();
+    for w in &tabs { webext::frame_id(w, tx.clone()); }
+    let n = tabs.len();
+    let (ptx, prx) = std::sync::mpsc::channel();
+    webext::process_frames(&app, ptx);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let mut ids = std::collections::HashMap::new();
+        for _ in 0..n { if let Ok((l, id)) = rx.recv_timeout(Duration::from_millis(1500)) { ids.insert(l, id); } }
+        let procs = prx.recv_timeout(Duration::from_millis(2000)).unwrap_or_default();
+        let mine = *ids.get(&label)?;
+        if mine == 0 { return None }
+        let my_procs: Vec<&(u32, Vec<u32>)> = procs.iter().filter(|(_, tops)| tops.contains(&mine)).collect();
+        if my_procs.is_empty() { return None }
+        let bytes = my_procs.iter().map(|(pid, _)| browser::os::private_ws(*pid)).sum();
+        // Ana cercevenin islemini paylasan diger sekmeler
+        let shared = ids.iter().filter(|(l, id)| **l != label && my_procs.iter().any(|(_, tops)| tops.contains(id))).count();
+        Some(TabMem { bytes, shared })
+    }).await.map_err(|e| e.to_string())?;
+    Ok(res)
+}
+
+#[tauri::command]
+fn tab_suspend(caller: Webview, app: AppHandle, label: String) -> R<()> {
+    only_ui(&caller)?;
+    browser::suspend(&app, &label)
 }
 
 #[tauri::command]
@@ -676,7 +651,7 @@ fn open_path(caller: Webview, app: AppHandle, path: String) -> R<()> {
     app.opener().open_path(&path, None::<&str>).map_err(|e| e.to_string())
 }
 
-// ---------------- Sifreler (CSV ile ice alma, DPAPI ile saklama) ----------------
+// ---------------- Sifreler (CSV ile ice alma, sistem anahtariyla saklama) ----------------
 
 #[tauri::command]
 async fn passwords_import(caller: Webview, app: AppHandle) -> R<Option<usize>> {
@@ -684,6 +659,7 @@ async fn passwords_import(caller: Webview, app: AppHandle) -> R<Option<usize>> {
     let Some(path) = file_dialog(&caller).add_filter("CSV", &["csv"]).pick_file() else { return Ok(None) };
     let bytes = std::fs::read(&path).map_err(|_| "Dosya okunamadı".to_string())?;
     let text = String::from_utf8_lossy(&bytes);
+    passwords::unlock()?;
     let state = app.state::<AppState>();
     let d = state.db.lock().map_err(|_| "Veritabanı kilitlendi".to_string())?;
     passwords::import_csv(d.conn(), &text).map(Some)
@@ -714,10 +690,7 @@ fn perm_answer(caller: Webview, app: AppHandle, state: State<'_, AppState>, id: 
         all[&origin][&kind] = serde_json::json!(if allow { "allow" } else { "deny" });
         d.set_setting("perms", &all)?;
     }
-    #[cfg(windows)]
     webext::perm_answer(&app, id, allow);
-    #[cfg(not(windows))]
-    let _ = (app, id);
     Ok(())
 }
 
@@ -726,40 +699,28 @@ fn site_cookies(caller: Webview, app: AppHandle, url: String, delete: bool) -> R
     only_ui(&caller)?;
     let u = url::Url::parse(&url).map_err(|_| "Geçersiz adres".to_string())?;
     if !matches!(u.scheme(), "http" | "https") { return Err("Geçersiz adres".into()); }
-    #[cfg(windows)]
     webext::site_cookies(&app, url, delete);
-    #[cfg(not(windows))]
-    let _ = (app, delete);
     Ok(())
 }
 
 #[tauri::command]
 fn dialog_answer(caller: Webview, app: AppHandle, id: u64, ok: bool, text: String) -> R<()> {
     only_ui(&caller)?;
-    #[cfg(windows)]
     webext::dialog_answer(&app, id, ok, text);
-    #[cfg(not(windows))]
-    let _ = (app, id, ok, text);
     Ok(())
 }
 
 #[tauri::command]
 fn auth_answer(caller: Webview, app: AppHandle, id: u64, ok: bool, user: String, pass: String) -> R<()> {
     only_ui(&caller)?;
-    #[cfg(windows)]
     webext::auth_answer(&app, id, ok, user, pass);
-    #[cfg(not(windows))]
-    let _ = (app, id, ok, user, pass);
     Ok(())
 }
 
 #[tauri::command]
 fn pw_answer(caller: Webview, app: AppHandle, id: u64, save: bool) -> R<()> {
     only_ui(&caller)?;
-    #[cfg(windows)]
     webext::pw_answer(&app, id, save);
-    #[cfg(not(windows))]
-    let _ = (app, id, save);
     Ok(())
 }
 
@@ -772,10 +733,7 @@ fn tab_print(caller: Webview, app: AppHandle, label: String) -> R<()> {
 #[tauri::command]
 fn site_scheme(caller: Webview, app: AppHandle, scheme: String) -> R<()> {
     only_ui(&caller)?;
-    #[cfg(windows)]
     webext::set_scheme(&app, &scheme);
-    #[cfg(not(windows))]
-    let _ = (app, scheme);
     Ok(())
 }
 
@@ -786,19 +744,44 @@ fn find_in_page(caller: Webview, app: AppHandle, label: String, text: String, ba
     browser::find(&app, &label, &text, back)
 }
 
+/// Fareyle secili metin (Linux'un ikinci panosu): yeni sekme dugmesine orta tikla acilir
+#[tauri::command]
+fn primary_text(caller: Webview, app: AppHandle) -> R<Option<String>> {
+    only_ui(&caller)?;
+    #[cfg(target_os = "linux")]
+    return Ok(sys::primary_text(&app));
+    #[cfg(not(target_os = "linux"))]
+    { let _ = app; Ok(None) }
+}
+
 #[tauri::command]
 fn open_default_apps(caller: Webview, app: AppHandle) -> R<()> {
     only_ui(&caller)?;
+    #[cfg(target_os = "linux")]
+    { let _ = app; sys::open_default_apps() }
+    #[cfg(not(target_os = "linux"))]
     app.opener()
         .open_url("ms-settings:defaultapps?registeredAppUser=Frost%20Browser", None::<&str>)
         .map_err(|e| e.to_string())
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    sys::prepare();
     tauri::Builder::default()
         // Ikinci kez acilinca (or. baska uygulamada link tiklandi) adresi acik pencereye gonder
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some((label, w)) = wins::last(app) {
+                match action_from_args(&args) {
+                    Some("window") => {
+                        // Pencere acmak ana dongunun surmesini bekler: ayri is parcaciginda
+                        let app = app.clone();
+                        std::thread::spawn(move || { if let Err(e) = wins::open(&app, Some(&w), None, None) { diag::log(&e); } });
+                        return;
+                    }
+                    Some("private") => { let _ = app.emit_to(label.as_str(), "open-tab", serde_json::json!({ "url": "", "private": true })); }
+                    _ => {}
+                }
                 for url in urls_from_args(&args) {
                     let _ = app.emit_to(label.as_str(), "open-tab", serde_json::json!({ "url": url, "private": false }));
                 }
@@ -837,16 +820,20 @@ fn main() {
             browser::SIMPLE.store(database.setting_str("perfMode").as_deref() == Some("sade"), std::sync::atomic::Ordering::Relaxed);
             if let Some(on) = database.setting("popupBlock").and_then(|v| v.as_bool()) { adblock::POPUPS.store(on, std::sync::atomic::Ordering::Relaxed); }
             if let Some(on) = database.setting("cookieBanners").and_then(|v| v.as_bool()) { adblock::COOKIE_BANNERS.store(on, std::sync::atomic::Ordering::Relaxed); }
-            #[cfg(windows)]
             game::ENABLED.store(database.setting("gameMode").and_then(|v| v.as_bool()).unwrap_or(true), std::sync::atomic::Ordering::Relaxed);
             app.manage(AppState { db: Mutex::new(database), private: Mutex::new(HashSet::new()) });
             let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
                 .additional_browser_args(&browser::browser_args());
+            #[cfg(target_os = "linux")]
+            { main = main.extensions_path(browser::os::extension_dir()); }
             if let Some(p) = proxy { main = main.proxy_url(p); }
             let main = main.build()?;
             // Arayuz basit bir sayfa: WebView2'den onbelleklerini kucuk tutmasini iste (gorunurken de gecerli)
             browser::low_memory_ui(main.as_ref());
-            #[cfg(windows)]
+            #[cfg(target_os = "linux")]
+            browser::os::setup_ui(main.as_ref());
+            #[cfg(target_os = "linux")]
+            webext::load_filter(app.handle());
             game::start(app.handle());
             updates::watch(app.handle());
             Ok(())
@@ -858,7 +845,7 @@ fn main() {
             bookmarks_list, bookmark_add, bookmark_update, bookmark_remove, bookmarks_import_html,
             history_list, top_sites, history_remove, closed_push, closed_pop, closed_list, closed_remove,
             downloads_list, download_action, downloads_folder, window_new, window_boot, session_save, tab_drop, tab_adopt, drag_ghost, clear_data, import_detect, import_run,
-            startup_urls, open_default_apps, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, update_check, update_install, diag_open, tab_state, tab_pip, tab_reader, tab_snapshot, copy_link, hidden_sites, hidden_remove, screen_tick, screen_get, screen_clear, tab_scroll, tab_memory, tab_capture, open_path
+            startup_urls, startup_action, platform, primary_text, open_default_apps, perm_answer, site_cookies, find_in_page, dialog_answer, auth_answer, pw_answer, tab_print, site_scheme, passwords_import, passwords_count, passwords_clear, perf_memory, perf_suspend, tab_suspend, update_check, update_install, diag_open, tab_state, tab_pip, tab_reader, tab_snapshot, copy_link, hidden_sites, hidden_remove, screen_tick, screen_get, screen_clear, tab_scroll, tab_memory, tab_capture, open_path
         ])
         .run(tauri::generate_context!())
         .expect("Frost başlatılamadı");

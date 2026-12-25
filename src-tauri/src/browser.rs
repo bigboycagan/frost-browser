@@ -253,6 +253,20 @@ const EXTRAS_SCRIPT: &str = r#"
 })();
 "#;
 
+/// Sekmeye eklenecek betikler, ayarlara gore
+fn page_scripts() -> Vec<&'static str> {
+    use crate::adblock::{COOKIE_BANNERS, COOKIE_SCRIPT, POPUPS, POPUP_SCRIPT};
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut v = Vec::new();
+    if crate::adblock::enabled() { v.push(YT_SCRIPT); }
+    if !SIMPLE.load(Relaxed) { v.push(EXTRAS_SCRIPT); }
+    // Linux'ta window.open sitenin kendi dunyasinda sarilir (os::window_open_script)
+    if cfg!(windows) && POPUPS.load(Relaxed) { v.push(POPUP_SCRIPT); }
+    if COOKIE_BANNERS.load(Relaxed) { v.push(COOKIE_SCRIPT); }
+    v.push(SHORTCUT_SCRIPT);
+    v
+}
+
 const COMMANDS: &[&str] = &[
     "reopen", "private", "bookmarks", "newtab", "close", "address", "bookmark", "history",
     "downloads", "prevtab", "nexttab", "fullscreen", "escape", "home",
@@ -289,7 +303,6 @@ pub fn is_private(app: &AppHandle, label: &str) -> bool {
     app.state::<AppState>().private.lock().map(|s| s.contains(label)).unwrap_or(true)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn unique_path(dir: &std::path::Path, name: &str, taken: impl Fn(&std::path::Path) -> bool) -> std::path::PathBuf {
     let clean: String = name.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { '_' } else { c }).collect();
     let clean = if clean.trim().is_empty() { "indirme".to_string() } else { clean };
@@ -320,14 +333,17 @@ pub fn create(app: &AppHandle, ui: &str, label: &str, url: &str, private: bool, 
     let (a4, l4) = (app.clone(), l.clone());
 
     let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url)).additional_browser_args(&browser_args());
-    if crate::adblock::enabled() { builder = builder.initialization_script(YT_SCRIPT); }
-    if !SIMPLE.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(EXTRAS_SCRIPT); }
-    if crate::adblock::POPUPS.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(crate::adblock::POPUP_SCRIPT); }
-    if crate::adblock::COOKIE_BANNERS.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(crate::adblock::COOKIE_SCRIPT); }
+    // Linux'ta betikler sitenin goremedigi ayri bir JavaScript dunyasina konur (linux/view.rs)
+    #[cfg(windows)]
+    for s in page_scripts() { builder = builder.initialization_script(s); }
+    #[cfg(target_os = "linux")]
+    {
+        builder = builder.extensions_path(os::extension_dir()).initialization_script(os::window_open_script());
+        os::thaw(label);
+    }
     if let Some(Some(p)) = PROXY.get() { builder = builder.proxy_url(p.clone()); }
     let builder = builder
         .incognito(private)
-        .initialization_script(SHORTCUT_SCRIPT)
         .devtools(cfg!(debug_assertions))
         // Dosya surukle-birak sayfanin kendisine gitsin (yukleme alanlari calissin)
         .disable_drag_drop_handler()
@@ -343,6 +359,9 @@ pub fn create(app: &AppHandle, ui: &str, label: &str, url: &str, private: bool, 
             if urls::is_tab_safe(target) || target.scheme() == "blob" {
                 return true;
             }
+            // WebKitGTK sayfa icindeki cerceveleri (iframe) de sorar: onlarin zararsiz adresleri sessizce acilir
+            #[cfg(target_os = "linux")]
+            if matches!(target.scheme(), "about" | "data") { return true; }
             match target.scheme() {
                 // Bilinen guvenli dis protokoller sistemdeki uygulamayla acilir
                 "mailto" | "tel" | "sms" => {
@@ -359,6 +378,9 @@ pub fn create(app: &AppHandle, ui: &str, label: &str, url: &str, private: bool, 
             if let Ok(mut m) = wins::LOADING.lock() { if kind == "loading" { m.insert(l2.clone()); } else { m.remove(&l2); } }
             // Kayitli sifre varsa yalnizca ayni sitede (origin) giris formunu doldur
             if kind == "loaded" {
+                #[cfg(target_os = "linux")]
+                os::fill_password(&wv, &url);
+                #[cfg(windows)]
                 if let Some(origin) = crate::passwords::origin_of(&url) {
                     let found = a2.state::<AppState>().db.lock().ok().and_then(|d| crate::passwords::lookup(d.conn(), &origin));
                     if let Some((user, pass)) = found { let _ = wv.eval(crate::passwords::fill_script(&user, &pass)); }
@@ -393,12 +415,17 @@ pub fn create(app: &AppHandle, ui: &str, label: &str, url: &str, private: bool, 
 
     let webview = window
         .add_child(builder, LogicalPosition::new(bounds.x, bounds.y), LogicalSize::new(bounds.width.max(1.0), bounds.height.max(1.0)))
-        .map_err(|e| format!("Sekme açılamadı (WebView2): {e}"))?;
+        .map_err(|e| format!("Sekme açılamadı: {e}"))?;
     if (zoom - 1.0).abs() > f64::EPSILON { let _ = webview.set_zoom(zoom); }
-    #[cfg(windows)]
-    win::setup(&webview, app.clone(), l);
+    os::setup(&webview, app.clone(), l);
     Ok(())
 }
+
+#[cfg(windows)]
+pub use win as os;
+#[cfg(target_os = "linux")]
+#[path = "linux/view.rs"]
+pub mod os;
 
 /// Windows'a ozel WebView2 ayarlari: site tam ekrana gecince haber ver, arka plandaki sekmelerin bellegini azalt.
 #[cfg(windows)]
@@ -727,9 +754,14 @@ pub fn navigate(app: &AppHandle, label: &str, url: Url) -> Result<(), String> {
 pub fn action(app: &AppHandle, label: &str, action: &str) -> Result<(), String> {
     let wv = tab(app, label)?;
     let result = match action {
+        #[cfg(target_os = "linux")]
+        "back" | "forward" | "stop" => return os::go(&wv, action),
+        #[cfg(windows)]
         "back" => wv.eval("history.back()"),
+        #[cfg(windows)]
         "forward" => wv.eval("history.forward()"),
         "reload" => wv.reload(),
+        #[cfg(windows)]
         "stop" => wv.eval("window.stop()"),
         "focus" => wv.set_focus(),
         "hush" => wv.eval("document.querySelectorAll('video,audio').forEach((m) => m.pause())"),
@@ -757,38 +789,35 @@ pub fn show_only(app: &AppHandle, ui: &str, label: Option<&str>, bounds: Bounds,
             if prev != Some(key) {
                 wv.set_bounds(b.rect()).map_err(|e| e.to_string())?;
                 if !matches!(prev, Some(Some(_))) {
-                    #[cfg(windows)]
-                    win::show_no_activate(&wv);
-                    #[cfg(not(windows))]
-                    wv.show().map_err(|e| e.to_string())?;
-                    #[cfg(windows)]
-                    win::set_low_memory(&wv, false);
+                    os::show_no_activate(&wv);
+                    os::set_low_memory(&wv, false);
                 }
                 if let Ok(mut m) = SHOWN.lock() { m.insert(l.clone(), key); }
             }
         } else if prev != Some(None) {
             let _ = wv.hide();
-            #[cfg(windows)]
-            win::set_low_memory(&wv, true);
+            os::set_low_memory(&wv, true);
             if let Ok(mut m) = SHOWN.lock() { m.insert(l.clone(), None); }
         }
     }
     Ok(())
 }
 
+pub fn suspend(app: &AppHandle, label: &str) -> Result<(), String> {
+    os::suspend(&tab(app, label)?);
+    Ok(())
+}
+
 /// Gorunmeyen tum sekmeleri askiya alir.
 pub fn suspend_hidden(app: &AppHandle, ui: &str, keep: &[String]) {
-    for (l, _wv) in app.webviews() {
+    for (l, wv) in app.webviews() {
         if !l.starts_with("tab-") || wins::owner(&l) != ui || keep.contains(&l) { continue; }
-        #[cfg(windows)]
-        win::suspend(&_wv);
+        os::suspend(&wv);
     }
 }
 
 pub fn print(app: &AppHandle, label: &str) -> Result<(), String> {
-    let _wv = tab(app, label)?;
-    #[cfg(windows)]
-    crate::webext::print(&_wv);
+    crate::webext::print(&tab(app, label)?);
     Ok(())
 }
 
@@ -801,26 +830,14 @@ pub fn find(app: &AppHandle, label: &str, text: &str, back: bool) -> Result<(), 
 }
 
 pub fn capture(app: &AppHandle, label: &str, path: std::path::PathBuf) -> Result<(), String> {
-    let _wv = tab(app, label)?;
-    #[cfg(windows)]
-    win::capture(&_wv, app.clone(), path);
-    #[cfg(not(windows))]
-    let _ = path;
+    os::capture(&tab(app, label)?, app.clone(), path);
     Ok(())
 }
 
-pub fn low_memory_ui(_wv: &tauri::Webview) {
-    #[cfg(windows)]
-    win::set_low_memory(_wv, true);
-}
+pub fn low_memory_ui(wv: &tauri::Webview) { os::set_low_memory(wv, true); }
 
 /// (bayt, islem sayisi)
-pub fn memory() -> (u64, usize) {
-    #[cfg(windows)]
-    return win::memory();
-    #[cfg(not(windows))]
-    (0, 0)
-}
+pub fn memory() -> (u64, usize) { os::memory() }
 
 pub fn close(app: &AppHandle, label: &str) -> Result<(), String> {
     valid_label(label)?;
@@ -829,7 +846,6 @@ pub fn close(app: &AppHandle, label: &str) -> Result<(), String> {
         Some(wv) => wv.close().map_err(|e| e.to_string()),
         None => Ok(()),
     };
-    #[cfg(windows)]
     crate::downloads::tab_gone(app, label);
     forget(app, label);
     closed

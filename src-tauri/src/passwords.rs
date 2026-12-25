@@ -1,6 +1,6 @@
 //! Frost'un kendi sifre kasasi. Sifreler diger tarayicilarin kasalarindan OKUNMAZ:
 //! kullanici eski tarayicisindan CSV olarak disa aktarir, Frost bunu ice alir.
-//! Her sifre Windows DPAPI ile (yalnizca bu Windows kullanicisi cozebilir) sifrelenip SQLite'ta saklanir
+//! Her sifre Windows DPAPI ile (yalnizca bu Windows kullanicisi cozebilir), Linux'ta cuzdandaki anahtarla sifrelenip SQLite'ta saklanir
 //! ve yalnizca ayni sitede (origin) otomatik doldurulur.
 
 use rusqlite::{params, Connection};
@@ -73,6 +73,12 @@ pub fn is_saved(conn: &Connection, origin: &str, user: &str, pass: &str) -> bool
         .ok().and_then(|s| unprotect(&s).ok()).is_some_and(|p| p == pass.as_bytes())
 }
 
+/// Bu site icin kayit var mi (sifre cozulmeden)
+#[cfg_attr(windows, allow(dead_code))]
+pub fn has(conn: &Connection, origin: &str) -> bool {
+    conn.query_row("SELECT 1 FROM passwords WHERE origin=?1 LIMIT 1", [origin], |_| Ok(())).is_ok()
+}
+
 pub fn count(conn: &Connection) -> usize {
     conn.query_row("SELECT COUNT(*) FROM passwords", [], |r| r.get::<_, i64>(0)).unwrap_or(0) as usize
 }
@@ -115,11 +121,46 @@ fn dpapi(data: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
     }
 }
 
-// Windows disinda (gelistirme): sifreleme yok, kasaya yazilmaz
-#[cfg(not(windows))]
-fn protect(_: &[u8]) -> Result<Vec<u8>, String> { Err("Şifre kasası yalnızca Windows'ta".into()) }
-#[cfg(not(windows))]
-fn unprotect(_: &[u8]) -> Result<Vec<u8>, String> { Err("Şifre kasası yalnızca Windows'ta".into()) }
+/// Sifrelemeye hazir ol. Linux'ta anahtari cuzdandan alir (kullaniciya soru cikabilir): veritabani kilidi tutulurken cagrilmaz.
+#[cfg(windows)]
+pub fn unlock() -> Result<(), String> { Ok(()) }
+#[cfg(target_os = "linux")]
+pub fn unlock() -> Result<(), String> {
+    static ASK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ASK.lock();
+    if KEY.get().is_none() { let _ = KEY.set(crate::sys::wallet_key()?); }
+    Ok(())
+}
+#[cfg(target_os = "linux")]
+static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+
+/// Linux: AES-256-GCM, basta 12 baytlik rastgele sayi. Anahtar masaustunun parola cuzdaninda (linux/sys.rs)
+#[cfg(target_os = "linux")]
+fn protect(data: &[u8]) -> Result<Vec<u8>, String> { seal(KEY.get().ok_or("Parola cüzdanı kilitli")?, data) }
+#[cfg(target_os = "linux")]
+fn unprotect(data: &[u8]) -> Result<Vec<u8>, String> { unseal(KEY.get().ok_or("Parola cüzdanı kilitli")?, data) }
+
+#[cfg(target_os = "linux")]
+fn seal(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
+    use ring::{aead, rand::SecureRandom};
+    let bad = |_| "Şifrelenemedi".to_string();
+    let key = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, key).map_err(bad)?);
+    let mut nonce = [0u8; 12];
+    ring::rand::SystemRandom::new().fill(&mut nonce).map_err(bad)?;
+    let mut body = data.to_vec();
+    key.seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(nonce), aead::Aad::empty(), &mut body).map_err(bad)?;
+    Ok([&nonce[..], &body].concat())
+}
+#[cfg(target_os = "linux")]
+fn unseal(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
+    use ring::aead;
+    let bad = |_| "Şifre çözülemedi".to_string();
+    let (nonce, body) = data.split_at_checked(12).ok_or("Şifre çözülemedi")?;
+    let key = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, key).map_err(bad)?);
+    let mut body = body.to_vec();
+    let nonce = aead::Nonce::try_assume_unique_for_key(nonce).map_err(bad)?;
+    key.open_in_place(nonce, aead::Aad::empty(), &mut body).map(|p| p.to_vec()).map_err(bad)
+}
 
 /// Sayfadaki giris formunu doldurur. Degerler JSON olarak kacirilir.
 pub fn fill_script(user: &str, pass: &str) -> String {
@@ -144,4 +185,18 @@ pub fn fill_script(user: &str, pass: &str) -> String {
   }};
   if (!fill()) {{ let n = 0; const t = setInterval(() => {{ if (fill() || ++n > 10) clearInterval(t); }}, 700); }}
 }})();"#)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    #[test]
+    fn sealed_and_back() {
+        let k = [7u8; 32];
+        let a = super::seal(&k, b"gizli").unwrap();
+        assert!(!a.windows(5).any(|w| w == b"gizli"));
+        assert_ne!(a, super::seal(&k, b"gizli").unwrap());
+        assert_eq!(super::unseal(&k, &a).unwrap(), b"gizli");
+        assert!(super::unseal(&[8u8; 32], &a).is_err());
+        assert!(super::unseal(&k, &a[..5]).is_err());
+    }
 }

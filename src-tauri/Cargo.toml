@@ -12,7 +12,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # "unstable": bir pencerede birden fazla WebView2 (her sekme kendi WebView2'si)
 tauri = { version = "2", features = ["unstable"] }
-rfd = { version = "0.18", default-features = false }
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
@@ -25,8 +24,21 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
 
+# Linux: WebKitGTK motoru, GTK ve D-Bus (tauri ile ayni surumler). Sifre anahtari ring ile kullanilir, o da zaten agacta.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "3", features = ["v2_40"] }
+webkit2gtk-sys = { version = "3", features = ["v2_52"] }
+javascriptcore-rs = "2"
+gtk = "0.19"
+gdk-pixbuf = "0.22"
+libc = "0.2"
+ring = "0.17"
+zbus = "5"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+
 # Tam ekran ve bellek ayarlari icin WebView2'nin kendi arayuzu (tauri ile ayni surumler)
 [target.'cfg(windows)'.dependencies]
+rfd = { version = "0.18", default-features = false }
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
   "Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory",

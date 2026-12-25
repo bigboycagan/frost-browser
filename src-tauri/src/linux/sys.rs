@@ -21,6 +21,8 @@ pub fn managed() -> bool { std::path::Path::new("/run/ostree-booted").exists() }
 
 /// Takas alani (LUK OS'ta zram) yoksa sayfanin bellegi bosaltilamaz: sekme eskisi gibi kapatilarak uyutulur
 pub fn has_swap() -> bool {
+    // Test makinesinde takas olmayabilir
+    if cfg!(debug_assertions) && std::env::var_os("FROST_COLD").is_some() { return true; }
     std::fs::read_to_string("/proc/meminfo").ok()
         .and_then(|s| s.lines().find_map(|l| l.strip_prefix("SwapTotal:").and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok()))).unwrap_or(0) > 0
 }

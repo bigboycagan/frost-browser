@@ -928,6 +928,8 @@ function applyPlatform() {
   document.documentElement.dataset.os = OS.os;
   if (!LINUX()) return;
   for (const l of ["tr", "en"]) Object.assign(I18N[l], I18N_LINUX[l], OS.cold ? I18N_COLD[l] : {});
+  I18N.tr["pw.steps"] = I18N.tr["pw.steps"].replace("Windows hesabınla şifrelenir", "sistemin parola cüzdanındaki anahtarla şifrelenir");
+  I18N.en["pw.steps"] = I18N.en["pw.steps"].replace("with your Windows account", "with a key kept in your system's password wallet");
 }
 const t = (key, ...args) => {
   const v = I18N[lang][key] ?? I18N.tr[key] ?? key;

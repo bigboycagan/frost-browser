@@ -322,13 +322,21 @@ fn loading(v: &WebView, app: &AppHandle, label: &str) {
     let status = Rc::new(Cell::new(0u32));
 
     let st = status.clone();
+    let (pa, pl) = (app.clone(), label.to_string());
     v.connect_decide_policy(move |_, d, kind| {
         if kind != PolicyDecisionType::Response { return false; }
         let Some(r) = d.dynamic_cast_ref::<ResponsePolicyDecision>() else { return false };
         let resp = r.response();
         let attached = resp.as_ref().and_then(|x| x.http_headers()).and_then(|h| h.one("Content-Disposition")).is_some_and(|c| c.trim_start().to_ascii_lowercase().starts_with("attachment"));
         // Motorun gosteremedigi dosyalar (zip, kurulum paketi...) indirilir
-        if attached || !r.is_mime_type_supported() { d.download(); return true; }
+        let shown = r.is_mime_type_supported() || resp.as_ref().is_none_or(|x| x.status_code() >= 400 || x.mime_type().is_none_or(|m| m.is_empty()));
+        if attached || !shown { d.download(); return true; }
+        // Govdesi gosterilemeyen hata cevabi: sayfa sessizce acilmamis gibi kalmasin
+        if !r.is_mime_type_supported() && r.is_main_frame_main_resource() {
+            d.ignore();
+            wins::emit_tab(&pa, &pl, "net-error", NetError { label: pl.clone(), kind: "server", url: r.request().and_then(|x| x.uri()).map(|u| u.to_string()).unwrap_or_default() });
+            return true;
+        }
         if r.is_main_frame_main_resource() { st.set(resp.map(|x| x.status_code()).unwrap_or(0)); }
         false
     });

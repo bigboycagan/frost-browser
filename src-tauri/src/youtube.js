@@ -32,10 +32,14 @@
     (q, play) => { play.isInlinePlaybackNoAd = true; },
     () => {},
   ];
-  let plan = 0, asked = null; // asked: reklamsiz istenen son video
+  // Acilmayan video (silinmis, ulkede kapali...) baska videolarin yolunu degistirmez: sira video basinadir,
+  // baslangic yolu ancak ust uste iki video sonraki yolla acilirsa degisir.
+  const turn = new Map();
+  let first = 0, late = 0, asked = null; // asked: reklamsiz istenen son video
   const ask = (o) => {
     const q = o?.playerRequest || o, play = q?.playbackContext?.contentPlaybackContext;
     if (!play || typeof q.videoId !== "string" || !/^WEB/.test((q.context || o.context)?.client?.clientName || "") || /\/shorts\//.test(play.currentUrl || location.pathname)) return;
+    const plan = turn.get(q.videoId) ?? first;
     PLANS[plan](q, play);
     asked = { id: q.videoId, plan };
   };
@@ -43,11 +47,16 @@
   const answered = (o) => {
     const st = o.playabilityStatus?.status;
     if (!asked || !st || (o.videoDetails && o.videoDetails.videoId !== asked.id)) return;
-    const { id, plan: used } = asked;
-    if (st === "OK" && o.streamingData) { asked = null; return; }
-    if (!/^(UNPLAYABLE|ERROR)$/.test(st) || used !== plan || plan === PLANS.length - 1) return;
-    asked = null; plan++;
-    setTimeout(() => reload(id), 0);
+    const { id, plan } = asked;
+    if (st === "OK" && o.streamingData) {
+      asked = null;
+      late = plan > first ? late + 1 : 0;
+      if (late >= 2) { first = plan; late = 0; }
+    } else if (/^(UNPLAYABLE|ERROR)$/.test(st) && plan < PLANS.length - 1) {
+      asked = null;
+      turn.set(id, plan + 1);
+      setTimeout(() => reload(id), 0);
+    }
   };
 
   // Proxy: degistirilen islevler sayfaya hala yerlesik gorunur

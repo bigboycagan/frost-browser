@@ -46,6 +46,9 @@ const clean = (o) => { assert(o.videoDetails && o.streamingData, "video bilgisi 
   await p.evaluate(() => { window.asks = []; window.refuse = 9; document.querySelector("#movie_player").loadVideoById("abc", 0); });
   await p.waitForTimeout(200);
   assert.deepEqual((await asks()).map((a) => a.slice(0, 2)), [["eAFgAQ", false], ["oAEBogYBLg", false], [null, true], [null, false]]);
+  // Acilmayan tek video digerlerinin yolunu degistirmez
+  await p.evaluate(() => { window.asks = []; window.refuse = 0; document.querySelector("#movie_player").loadVideoById("baska", 0); });
+  assert.deepEqual((await asks()).map((a) => a[0]), ["eAFgAQ"]);
 
   clean(await p.evaluate(() => window.ytInitialPlayerResponse));
   const url = "/youtubei/v1/player?x=1";

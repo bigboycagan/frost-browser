@@ -21,7 +21,31 @@ const clean = (o) => { assert(o.videoDetails && o.streamingData, "video bilgisi 
   });
   const p = await ctx.newPage(), errors = [];
   p.on("pageerror", (e) => errors.push(String(e)));
-  await p.goto("https://www.youtube.com/watch?v=abc");
+  // Oynatici: istegini JSON.stringify ile kurar, cevabi JSON.parse ile okur
+  await ctx.addInitScript(() => {
+    window.ytcfg = { get: () => ({}) }; window.asks = []; window.refuse = 0;
+    addEventListener("DOMContentLoaded", () => {
+      const m = document.querySelector("#movie_player"); if (!m) return;
+      m.loadVideoById = (id, t) => {
+        const q = JSON.parse(JSON.stringify({ videoId: id, context: { client: { clientName: "WEB" } }, playbackContext: { contentPlaybackContext: {} } }));
+        window.asks.push([q.params ?? null, !!q.playbackContext.contentPlaybackContext.isInlinePlaybackNoAd, t]);
+        JSON.parse(window.refuse-- > 0 ? '{"playabilityStatus":{"status":"UNPLAYABLE"}}' : '{"playabilityStatus":{"status":"OK"},"streamingData":{},"videoDetails":{"videoId":"' + id + '"}}');
+      };
+    });
+  });
+  const asks = () => p.evaluate(() => window.asks);
+  await p.goto("https://www.youtube.com/watch?v=abc&t=1m5s");
+  await p.waitForTimeout(100);
+  // Baslangic reklami olan video bir kez, reklamsiz istekle ve kaldigi yerden yeniden istenir
+  assert.deepEqual(await asks(), [["eAFgAQ", false, 65]]);
+  // Listeden gecis istegi (videonun istegi baska istegin icinde) ve baska istekler
+  const sent = (o) => p.evaluate((o) => JSON.parse(JSON.stringify(o)), o);
+  assert.equal((await sent({ context: { client: { clientName: "WEB" } }, playerRequest: { videoId: "x", params: "8AUB", playbackContext: { contentPlaybackContext: {} } } })).playerRequest.params, "eAFgAQ");
+  assert.equal((await sent({ videoId: "x", params: "p", context: { client: { clientName: "WEB" } } })).params, "p");
+  // YouTube istegi reddederse siradaki yola gecilir, hepsi reddedilirse durulur
+  await p.evaluate(() => { window.asks = []; window.refuse = 9; document.querySelector("#movie_player").loadVideoById("abc", 0); });
+  await p.waitForTimeout(200);
+  assert.deepEqual((await asks()).map((a) => a.slice(0, 2)), [["eAFgAQ", false], ["oAEBogYBLg", false], [null, true], [null, false]]);
 
   clean(await p.evaluate(() => window.ytInitialPlayerResponse));
   const url = "/youtubei/v1/player?x=1";

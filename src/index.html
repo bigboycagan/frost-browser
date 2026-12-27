@@ -763,7 +763,7 @@ const I18N = {
     newWindow: "Yeni pencere", "tear.menu": "Yeni pencereye taşı", "tear.drop": "Bırak: yeni pencerede açılsın", "tear.move": "Bırak: buraya taşınsın", "tear.fail": "Sekme taşınamadı",
     "dl.folder": "Klasörü aç", "dl.clear": "Listeyi temizle", "dl.search": "İndirmelerde ara", "dl.all": "Tümünü göster", "dl.none": "Aramana uyan indirme yok.", "dl.retry": "Tekrar indir", "dl.canceled": "İptal edildi", "dl.lost": "Bağlantı koptu", "dl.gone": "Dosya taşınmış ya da silinmiş", "dl.removeOne": "Listeden kaldır", "dl.starting": "Başlıyor…", "dl.riskyShort": "Program dosyası, güveniyorsan aç",
     "dl.left": (s) => s < 60 ? `${Math.max(1, Math.round(s))} sn kaldı` : s < 3600 ? `${Math.round(s / 60)} dk kaldı` : `${Math.floor(s / 3600)} sa ${Math.round(s % 3600 / 60)} dk kaldı`,
-    "up.current": (v) => `Güncel. En yeni sürüm bu: ${v}`, "up.new": (v) => `Yeni sürüm hazır: ${v}`, "up.err": "Denetlenemedi. İnternet bağlantını kontrol edip tekrar dene.", "up.auto": "Frost açıkken yarım saatte bir kendi denetler.",
+    "up.current": (v) => `Güncel. En yeni sürüm bu: ${v}`, "up.new": (v) => `Yeni sürüm hazır: ${v}`, "up.wait": "Yeni sürümün dosyaları henüz hazır değil. Birkaç dakika sonra tekrar dene.", "up.err": "Denetlenemedi. İnternet bağlantını kontrol edip tekrar dene.", "up.auto": "Frost açıkken yarım saatte bir kendi denetler.",
     tabs: "Sekmeler", noTabs: "Açık sekme yok.", newTab: "Yeni sekme", newTabKbd: "Yeni sekme (Ctrl+T)", newPrivateTab: "Yeni gizli sekme", newPrivateKbd: "Yeni gizli sekme (Ctrl+Shift+N)", tabsTop: "Kenar çubuğunu küçült, sekmeler üstte", tabsSide: "Sekmeleri yana al",
     bookmarks: "Yer imleri", history: "Geçmiş", downloads: "İndirmeler", settings: "Ayarlar", menu: "Menü",
     back: "Geri", forward: "İleri", reload: "Yenile", stop: "Durdur", home: "Ana sayfa",
@@ -815,7 +815,7 @@ const I18N = {
     newWindow: "New window", "tear.menu": "Move to new window", "tear.drop": "Drop to open in a new window", "tear.move": "Drop to move it here", "tear.fail": "Couldn't move the tab",
     "dl.folder": "Open folder", "dl.clear": "Clear list", "dl.search": "Search downloads", "dl.all": "Show all", "dl.none": "No downloads match your search.", "dl.retry": "Download again", "dl.canceled": "Canceled", "dl.lost": "Connection lost", "dl.gone": "File moved or deleted", "dl.removeOne": "Remove from list", "dl.starting": "Starting…", "dl.riskyShort": "Program file, open only if you trust it",
     "dl.left": (s) => s < 60 ? `${Math.max(1, Math.round(s))} s left` : s < 3600 ? `${Math.round(s / 60)} min left` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min left`,
-    "up.current": (v) => `Up to date. ${v} is the latest version`, "up.new": (v) => `New version ready: ${v}`, "up.err": "Couldn't check. Check your internet connection and try again.", "up.auto": "Frost checks by itself every half hour while it's open.",
+    "up.current": (v) => `Up to date. ${v} is the latest version`, "up.new": (v) => `New version ready: ${v}`, "up.wait": "The new version's files aren't ready yet. Try again in a few minutes.", "up.err": "Couldn't check. Check your internet connection and try again.", "up.auto": "Frost checks by itself every half hour while it's open.",
     tabs: "Tabs", noTabs: "No open tabs.", newTab: "New tab", newTabKbd: "New tab (Ctrl+T)", newPrivateTab: "New private tab", newPrivateKbd: "New private tab (Ctrl+Shift+N)", tabsTop: "Collapse sidebar, tabs on top", tabsSide: "Move tabs to the side",
     bookmarks: "Bookmarks", history: "History", downloads: "Downloads", settings: "Settings", menu: "Menu",
     back: "Back", forward: "Forward", reload: "Reload", stop: "Stop", home: "Home",
@@ -1707,14 +1707,14 @@ function drawUpState() {
   btn.classList.toggle("primary", !!upInfo && upState !== "checking");
   el.classList.toggle("bad", upState === "err");
   if (upBusy) return;
-  el.textContent = upState === "err" ? t("up.err") : upInfo ? t("up.new", upInfo.version) : upState === "none" ? t("up.current", appVersion) : t("up.auto");
+  el.textContent = upState === "err" ? t("up.err") : upState === "wait" ? t("up.wait") : upInfo ? t("up.new", upInfo.version) : upState === "none" ? t("up.current", appVersion) : t("up.auto");
 }
 async function checkUpdate() {
   if (upBusy || upState === "checking") return;
   if (upInfo) return installUpdate();
   upState = "checking"; drawUpState();
   try { const info = await invoke("update_check"); upState = info ? "found" : "none"; if (info) showUpdate(info); }
-  catch { upState = "err"; }
+  catch (e) { upState = e === "notready" ? "wait" : "err"; }
   drawUpState();
 }
 function showUpdate(info) {

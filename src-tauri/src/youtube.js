@@ -1,6 +1,8 @@
 // YouTube reklamlari videoyla ayni sunucudan gelir, alan adi listesiyle kesilemez.
-// 1) Oynatici cevabindaki reklam bilgisi oynatici gormeden silinir: reklam hic baslamaz, video beklemeden acilir.
-// 2) Yine de gelen reklam (videonun icine gomulu olanlar dahil) aninda gecilir; ses ve hiz geri konur.
+// Reklam bilgisini yalnizca silmek yetmez: sunucu reklami vermisse videoyu reklam suresi kadar gec gonderir (siyah ekran).
+// 1) Video sunucudan bastan reklamsiz istenir (PLANS): reklam da bekleme de olmaz.
+// 2) Adres dogrudan acilinca cevap sayfanin icinde hazir gelir; icinde baslangic reklami varsa video reklamsiz istekle yeniden yuklenir.
+// 3) Kalan reklam bilgisi oynatici gormeden silinir. Yine de sizan reklam aninda gecilir; ses ve hiz geri konur.
 (() => {
   // about:blank cerceveler adresi degil kokeni (origin) devralir
   const host = (self.origin || "").replace(/^https?:\/\//, "");
@@ -11,6 +13,7 @@
   const isShortAd = (e) => !!e?.command?.reelWatchEndpoint?.adClientParams?.isAd;
   const cutOne = (o) => {
     if (!o || typeof o !== "object") return;
+    if (o.playabilityStatus) answered(o);
     for (const k of KEYS) if (k in o) delete o[k];
     if (o.playerResponse && typeof o.playerResponse === "object") cutOne(o.playerResponse);
     if (Array.isArray(o.entries) && o.entries.some(isShortAd)) o.entries = o.entries.filter((e) => !isShortAd(e));
@@ -21,6 +24,31 @@
   const cut = (o) => { try { if (Array.isArray(o)) { if (o.length < 50) o.forEach(cutOne); } else cutOne(o); } catch (_) {} return o; };
   // Metin olarak okunan cevapta anahtarin adi degisir: oynatici tanimadigi alani atlar
   const cutText = (s) => typeof s === "string" && s.includes('"ad') ? s.replace(/"(adPlacements|adSlots)"(?=\s*:)/g, '"no_ads"') : s;
+
+  // Reklamsiz istek yollari, sirayla. YouTube birini reddederse digerine gecilir; sonuncusu istegi oldugu gibi birakir.
+  const PLANS = [
+    (q) => { q.params = "eAFgAQ"; },
+    (q) => { q.params = "oAEBogYBLg"; },
+    (q, play) => { play.isInlinePlaybackNoAd = true; },
+    () => {},
+  ];
+  let plan = 0, asked = null; // asked: reklamsiz istenen son video
+  const ask = (o) => {
+    const q = o?.playerRequest || o, play = q?.playbackContext?.contentPlaybackContext;
+    if (!play || typeof q.videoId !== "string" || !/^WEB/.test(q.context?.client?.clientName || "") || /\/shorts\//.test(play.currentUrl || location.pathname)) return;
+    PLANS[plan](q, play);
+    asked = { id: q.videoId, plan };
+  };
+  // Bizim istegimiz yuzunden acilmayan video siradaki yolla yeniden istenir
+  const answered = (o) => {
+    const st = o.playabilityStatus?.status;
+    if (!asked || !st || (o.videoDetails && o.videoDetails.videoId !== asked.id)) return;
+    const { id, plan: used } = asked;
+    if (st === "OK" && o.streamingData) { asked = null; return; }
+    if (!/^(UNPLAYABLE|ERROR)$/.test(st) || used !== plan || plan === PLANS.length - 1) return;
+    asked = null; plan++;
+    setTimeout(() => reload(id), 0);
+  };
 
   // Proxy: degistirilen islevler sayfaya hala yerlesik gorunur
   const wrap = (obj, name, apply) => { try { obj[name] = new Proxy(obj[name], { apply }); } catch (_) {} };
@@ -33,6 +61,7 @@
     if (done.has(w)) return;
     done.add(w);
     wrap(w.JSON, "parse", (f, self, a) => cut(Reflect.apply(f, self, a)));
+    wrap(w.JSON, "stringify", (f, self, a) => { try { ask(a[0]); } catch (_) {} return Reflect.apply(f, self, a); });
     wrap(w.Response.prototype, "json", (f, self, a) => Reflect.apply(f, self, a).then(cut));
     wrap(w.Response.prototype, "text", (f, self, a) => { const p = Reflect.apply(f, self, a); return DATA.test(self.url) ? p.then(cutText) : p; });
     const xhr = (v, self) => self.readyState !== 4 ? v : typeof v === "string" ? (DATA.test(self.responseURL) ? cutText(v) : v) : self.responseType === "json" ? cut(v) : v;
@@ -54,14 +83,35 @@
   };
   install(window);
 
+  // Videoyu oynaticinin kendisine yeniden istetir; kaldigi saniye ve calma listesi korunur
+  const seconds = (t) => { const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/.exec(t || ""); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
+  const reload = (id, tries = 0) => {
+    const player = document.querySelector("#movie_player"), here = new URLSearchParams(location.search);
+    if (location.pathname !== "/watch" || here.get("v") !== id) return;
+    if (!player?.loadVideoById || !window.ytcfg?.get?.("INNERTUBE_CONTEXT")) { if (tries < 500) setTimeout(() => reload(id, tries + 1), 20); return; }
+    player.loadVideoById(id, player.getCurrentTime?.() || seconds(here.get("t") || here.get("start")));
+    document.querySelector("ytd-watch-flexy[player-unavailable]")?.removeAttribute("player-unavailable");
+    if (here.get("list")) keepList(0);
+  };
+  const keepList = (n) => {
+    const player = document.querySelector("#movie_player"), manager = document.querySelector("yt-playlist-manager"), list = manager?.getPlaylistData?.();
+    if (list && player?.getPlaylistId?.() == null) { manager.setPlaylistData?.(list); manager.setPlayerPlaybackControlData?.({ playlistPanelRenderer: list }); }
+    if (n < 10) setTimeout(() => keepList(n + 1), 1000);
+  };
+
   // Ilk sayfada oynatici bilgisi dogrudan sayfanin icine yazilir
   for (const name of ["ytInitialPlayerResponse", "ytInitialReelWatchSequenceResponse"]) {
     let v;
-    try { Object.defineProperty(window, name, { configurable: true, enumerable: true, get: () => v, set: (x) => { v = cut(x); } }); } catch (_) {}
+    const set = (x) => {
+      const id = x?.videoDetails?.videoId, ad = Array.isArray(x?.adSlots) && x.adSlots.length > 0;
+      v = cut(x);
+      if (ad && id && location.pathname === "/watch") reload(id);
+    };
+    try { Object.defineProperty(window, name, { configurable: true, enumerable: true, get: () => v, set }); } catch (_) {}
   }
   if (location.protocol === "about:") return;
 
-  const css = "ytd-ad-slot-renderer,ytm-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-companion-slot-renderer,ytd-action-companion-ad-renderer,ytd-search-pyv-renderer,ytd-player-legacy-desktop-watch-ads-renderer,ytd-engagement-panel-section-list-renderer[target-id='engagement-panel-ads'],ytd-mealbar-promo-renderer,ytmusic-mealbar-promo-renderer,ytmusic-statement-banner-renderer,ad-slot-renderer,#player-ads,#masthead-ad,.ytp-ad-overlay-container,.ytp-ad-message-container,ytd-rich-item-renderer:has(ytd-ad-slot-renderer),ytd-rich-section-renderer:has(ytd-statement-banner-renderer),ytd-reel-video-renderer:has(ytd-ad-slot-renderer),tp-yt-paper-dialog:has(ytd-enforcement-message-view-model){display:none!important}.html5-video-player.ad-showing video{opacity:0!important}";
+  const css = "ytd-ad-slot-renderer,ytm-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-companion-slot-renderer,ytd-action-companion-ad-renderer,ytd-search-pyv-renderer,ytd-player-legacy-desktop-watch-ads-renderer,ytd-engagement-panel-section-list-renderer[target-id='engagement-panel-ads'],ytd-mealbar-promo-renderer,ytmusic-mealbar-promo-renderer,ytmusic-statement-banner-renderer,ad-slot-renderer,#player-ads,#masthead-ad,.ytp-ad-overlay-container,.ytp-ad-message-container,ytd-rich-item-renderer:has(ytd-ad-slot-renderer),ytd-rich-section-renderer:has(ytd-statement-banner-renderer),ytd-reel-video-renderer:has(ytd-ad-slot-renderer),tp-yt-paper-dialog:has(ytd-enforcement-message-view-model){display:none!important}";
   const addCss = () => { if (document.documentElement && !document.getElementById("frost-yt")) { const st = document.createElement("style"); st.id = "frost-yt"; st.textContent = css; document.documentElement.appendChild(st); } };
 
   let before = null; // reklam baslamadan onceki ses ve hiz

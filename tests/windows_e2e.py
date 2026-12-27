@@ -1,5 +1,6 @@
 """Frost'u gercek Windows'ta acar ve gercek fareyle dener (GitHub Actions).
-Kullanim: python windows_e2e.py pencere <FrostBrowser.exe>  |  python windows_e2e.py guncelleme <eski surumlu FrostBrowser.exe>"""
+Kullanim: python windows_e2e.py pencere <FrostBrowser.exe>  |  python windows_e2e.py guncelleme <eski surumlu FrostBrowser.exe>
+            python windows_e2e.py dosya <Frost-Setup.exe ile ayni klasordeki FrostBrowser.exe>"""
 import base64, ctypes, ctypes.wintypes as wt, http.server, io, json, os, subprocess, sys, threading, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -80,7 +81,109 @@ def start(exe, port):
         os._exit(1)
     return p
 
+def reg(path, name=""):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as k: return winreg.QueryValueEx(k, name)[0]
+    except OSError: return None
+
+class Exec(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("fMask", wt.ULONG), ("hwnd", wt.HWND), ("lpVerb", wt.LPCWSTR), ("lpFile", wt.LPCWSTR), ("lpParameters", wt.LPCWSTR), ("lpDirectory", wt.LPCWSTR), ("nShow", ctypes.c_int), ("hInstApp", wt.HINSTANCE),
+                ("lpIDList", ctypes.c_void_p), ("lpClass", wt.LPCWSTR), ("hkeyClass", wt.HKEY), ("dwHotKey", wt.DWORD), ("hIcon", wt.HANDLE), ("hProcess", wt.HANDLE)]
+def double_click(path):
+    """Windows'un cift tiklamada yaptigi: dosyayi Frost'un kayitli dosya turuyle acar"""
+    e = Exec(cbSize=ctypes.sizeof(Exec), fMask=0x1 | 0x40, lpVerb="open", lpFile=str(path), lpClass="FrostHTML", nShow=1)  # CLASSNAME | NOCLOSEPROCESS
+    done = ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(e))
+    k32 = ctypes.windll.kernel32; k32.GetProcessId.argtypes = [wt.HANDLE]
+    return k32.GetProcessId(e.hProcess) if done and e.hProcess else 0
+
+def try_files(pw):
+    os.environ["FROST_TEST_PORT"] = "9222"
+    setup = Path(EXE).with_name("Frost-Setup.exe"); subprocess.run([str(setup), "/S"], check=True, timeout=120)
+    app = Path(os.environ["LOCALAPPDATA"]) / "Frost Browser"
+    exe = app / "FrostBrowser.exe"; ok("kuruldu", until(exe.exists, 30))
+    ok("HTML dosyalari Frost'a bagli", str(exe).lower() in (reg(r"Software\Classes\FrostHTML\shell\open\command") or "").lower() and all(reg(rf"Software\Classes\{x}\OpenWithProgids", "FrostHTML") is not None
+       and reg(r"Software\Clients\StartMenuInternet\FrostBrowser\Capabilities\FileAssociations", x) == "FrostHTML" for x in (".html", ".htm")))
+
+    folder = Path(os.environ["USERPROFILE"]) / "Desktop" / "Benim Sitem ş"; folder.mkdir(parents=True, exist_ok=True)
+    first, second = folder / "index.html", folder / "ikinci sayfa ğ.html"
+    (folder / "stil.css").write_text("body{background:#264653;color:#fff;font:40px sans-serif}", encoding="utf-8")
+    (folder / "kod.js").write_text("window.__js = 7", encoding="utf-8")
+    first.write_text("<!doctype html><meta charset=utf-8><title>Ana sayfa</title><link rel=stylesheet href=stil.css><script src=kod.js></script><h1>Merhaba</h1><a id=l href='ikinci sayfa ğ.html'>ikinci</a>", encoding="utf-8")
+    second.write_text("<!doctype html><meta charset=utf-8><title>İkinci sayfa</title><h1>İkinci</h1>", encoding="utf-8")
+
+    def attach():
+        global pump
+        if not until(lambda: urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=2).read(), 60): shot("acilmadi"); os._exit(1)
+        br = pw.chromium.connect_over_cdp("http://127.0.0.1:9222"); pump = lambda: br.contexts[0].cookies("http://127.0.0.1")
+        pages = lambda: [p for c in br.contexts for p in c.pages]
+        return br, pages, until(lambda: next((p for p in pages() if "tauri.localhost" in p.url), None), 30)
+    def quit(br, main, alive):
+        main.evaluate("void setTimeout(() => appWindow.close(), 300)"); br.close(); return until(lambda: not alive(), 20)
+    alive = lambda: "FrostBrowser.exe" in subprocess.run(["tasklist", "/fi", "imagename eq FrostBrowser.exe"], capture_output=True, text=True, errors="replace").stdout
+
+    # Ilk acilis: karsilama gecilir
+    subprocess.Popen([str(exe)]); br, pages, main = attach()
+    main.evaluate("Promise.all([invoke('settings_set', {key:'firstRunDone', value:true}), invoke('settings_set', {key:'startup', value:'restore'})])"); ok("kapandi", quit(br, main, alive))
+
+    # --- Frost kapaliyken cift tik
+    pid = double_click(first); br, pages, main = attach()
+    tabs = lambda: main.evaluate("allTabs().map(t => [tabTitle(t), t.url])"); names = lambda: [t[0] for t in tabs()]
+    page = lambda title: until(lambda: next((p for p in pages() if p.url.startswith("file:") and p.title() == title), None), 15)
+    one = page("Ana sayfa"); time.sleep(1.5); shot("d1-kapaliyken-cift-tik")
+    ok("kapaliyken cift tik aciyor", one is not None and names()[-1] == "Ana sayfa", tabs())
+    ok("yanindaki css ve js yukleniyor", one and one.evaluate("[window.__js, getComputedStyle(document.body).backgroundColor]") == [7, "rgb(38, 70, 83)"])
+    ok("adres cubugunda dosya adi", main.text_content("#address-main .domain") == "index.html", main.text_content("#address-main"))
+
+    # --- Frost acikken cift tik
+    double_click(second); ok("acikken cift tik yeni sekmede", page("İkinci sayfa") is not None and until(lambda: names()[-1] == "İkinci sayfa", 8), tabs())
+    ok("ikinci pencere acilmadi", len(windows(pid)) == 1, len(windows(pid))); time.sleep(1); shot("d2-acikken-cift-tik")
+
+    # --- Dosyadan dosyaya link, adres cubuguna yol, olmayan dosya
+    one.click("#l", timeout=8000) if main.evaluate("selectTab(allTabs().find(t => tabTitle(t) === 'Ana sayfa').id), true") else None
+    ok("dosyadaki link calisiyor", until(lambda: one.title() == "İkinci sayfa", 8), one.url)
+    main.evaluate("openTab()"); n = len(tabs()); main.evaluate("p => navigate(p)", f'"{first}"')
+    ok("adres cubuguna yazilan yol", until(lambda: names().count("Ana sayfa") == 1, 10) and len(tabs()) == n, tabs())
+    main.evaluate("p => openTab({url: p})", (folder / "yok.html").as_uri())
+    ok("olmayan dosya anlatiliyor", until(lambda: main.evaluate("activeTab().netError") == "nofile", 10), main.evaluate("[activeTab().netError, activeTab().url]")); time.sleep(0.6); shot("d3-olmayan-dosya")
+    main.evaluate("closeTab(activeTab().id)")
+
+    # --- Site bilgisayardaki dosyayi acamaz
+    main.evaluate("openTab({url:'http://127.0.0.1:8123/site'})"); web = until(lambda: next((p for p in pages() if p.url.endswith("/site")), None)); time.sleep(1); n = len(tabs())
+    web.evaluate("u => { const a = document.createElement('a'); a.href = u; a.id = 'f'; a.textContent = 'dosya'; document.body.append(a); const b = a.cloneNode(true); b.id = 'g'; b.target = '_blank'; document.body.append(b); }", first.as_uri())
+    web.click("#f"); time.sleep(1); web.click("#g"); time.sleep(1)
+    web.evaluate("u => { try { window.open(u) } catch {} try { chrome.webview.postMessage(JSON.stringify({frost:'popup', url:u})); chrome.webview.postMessage(JSON.stringify({frost:'peek', url:u})) } catch {} setTimeout(() => { location.href = u }, 200) }", first.as_uri()); time.sleep(2)
+    ok("site dosya acamiyor", web.url.endswith("/site") and len(tabs()) == n and main.evaluate("!peek"), [web.url, tabs()])
+
+    # --- Surukleyip birakma: sayfanin ve arayuzun ustune
+    def drop(p, x, y):
+        s = p.context.new_cdp_session(p)
+        for kind in ("dragEnter", "dragOver", "drop"):
+            s.send("Input.dispatchDragEvent", {"type": kind, "x": x, "y": y, "data": {"items": [], "files": [str(second)], "dragOperationsMask": 1}}); time.sleep(0.2)
+    count = lambda: sum(1 for t in tabs() if t[1].startswith("file:") and t[0] == "İkinci sayfa")
+    c = count(); drop(web, 200, 200); ok("sayfaya birakinca aciliyor", until(lambda: count() == c + 1, 8), tabs())
+    c = count(); drop(main, 60, 400); ok("kenar cubuguna birakinca aciliyor", until(lambda: count() == c + 1, 8), tabs())
+    ok("arayuz yerinde", "tauri.localhost" in main.url, main.url); time.sleep(1); shot("d4-birakma")
+
+    # --- Yeniden acilinca dosya sekmeleri geri gelir, kaldirinca kayitlar silinir
+    before = sorted(t[1] for t in tabs() if t[1].startswith("file:")); time.sleep(1); ok("tekrar kapandi", quit(br, main, alive))
+    subprocess.Popen([str(exe)]); br, pages, main = attach(); time.sleep(3)
+    ok("dosya sekmeleri geri geldi", sorted(t[1] for t in tabs() if t[1].startswith("file:")) == before, tabs()); quit(br, main, alive)
+    subprocess.run([str(app / "uninstall.exe"), "/S"], timeout=60)
+    ok("kaldirinca kayitlar siliniyor", until(lambda: reg(r"Software\Classes\FrostHTML\shell\open\command") is None and reg(r"Software\Classes\.html\OpenWithProgids", "FrostHTML") is None, 40))
+
+def finish():
+    log = DATA / "frost-kayit.txt"
+    print("--- kayit\n" + (log.read_text(encoding="utf-8", errors="replace") if log.exists() else "yok"))
+    print("BASARISIZ: " + ", ".join(fails) if fails else "HEPSI GECTI"); sys.stdout.flush()
+    subprocess.run(["taskkill", "/f", "/im", "FrostBrowser.exe"], capture_output=True)
+    os._exit(1 if fails else 0)
+
 with sync_playwright() as pw:
+    if PART == "dosya":
+        try: try_files(pw)
+        except Exception as e: shot("d-hata"); ok("beklenmeyen hata", False, repr(e)[:800])
+        finish()
     proc = start(EXE, 9222)
     br = pw.chromium.connect_over_cdp("http://127.0.0.1:9222")
     # playwright indirmeleri kendine ceker; Frost'un kendi yoluna geri verilir
@@ -179,8 +282,4 @@ with sync_playwright() as pw:
         time.sleep(5); shot("13-guncellendi")
         latest = json.load(urllib.request.urlopen("https://github.com/bigboycagan/frost-browser/releases/latest/download/latest.json"))["version"]
         ok("yeni surum kuruldu", bool(ver) and ver.startswith(latest), f"{ver} / {latest}")
-log = DATA / "frost-kayit.txt"
-print("--- kayit\n" + (log.read_text(encoding="utf-8", errors="replace") if log.exists() else "yok"))
-print("BASARISIZ: " + ", ".join(fails) if fails else "HEPSI GECTI"); sys.stdout.flush()
-subprocess.run(["taskkill", "/f", "/im", "FrostBrowser.exe"], capture_output=True)
-os._exit(1 if fails else 0)
+finish()

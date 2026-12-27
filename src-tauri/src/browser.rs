@@ -306,7 +306,7 @@ pub fn create(app: &AppHandle, ui: &str, label: &str, url: &str, private: bool, 
     valid_label(label)?;
     if app.get_webview(label).is_some() { return Ok(()); }
     let url = Url::parse(url).map_err(|_| "Geçersiz adres".to_string())?;
-    if !urls::is_tab_safe(&url) { return Err("Bu adres açılamaz".into()); }
+    if !urls::is_tab_safe(&url) && !urls::is_file(&url) { return Err("Bu adres açılamaz".into()); }
     let window = app.get_window(ui).ok_or("Pencere bulunamadı")?;
     wins::set_owner(label, ui);
     if private {
@@ -340,7 +340,7 @@ pub fn create(app: &AppHandle, ui: &str, label: &str, url: &str, private: bool, 
                 }
                 return false;
             }
-            if urls::is_tab_safe(target) || target.scheme() == "blob" {
+            if urls::is_tab_safe(target) || urls::is_file(target) || target.scheme() == "blob" {
                 return true;
             }
             match target.scheme() {
@@ -385,7 +385,7 @@ pub fn create(app: &AppHandle, ui: &str, label: &str, url: &str, private: bool, 
                 if let Some(window) = popup_window(&a4, &target, features) { return NewWindowResponse::Create { window }; }
             }
             // Diger yeni pencere istekleri (target=_blank, window.open) yeni sekmede acilir
-            if urls::is_tab_safe(&target) && target.as_str() != "about:blank" {
+            if (urls::is_tab_safe(&target) || urls::is_file(&target)) && target.as_str() != "about:blank" {
                 wins::emit_tab(&a4, &l4, "open-tab", OpenTab { url: target.to_string(), private });
             }
             NewWindowResponse::Deny
@@ -720,7 +720,7 @@ fn tab(app: &AppHandle, label: &str) -> Result<tauri::Webview, String> {
 }
 
 pub fn navigate(app: &AppHandle, label: &str, url: Url) -> Result<(), String> {
-    if !urls::is_tab_safe(&url) { return Err("Bu adres açılamaz".into()); }
+    if !urls::is_tab_safe(&url) && !urls::is_file(&url) { return Err("Bu adres açılamaz".into()); }
     tab(app, label)?.navigate(url).map_err(|e| e.to_string())
 }
 

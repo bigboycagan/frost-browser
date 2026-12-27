@@ -100,7 +100,7 @@ fn closed(app: &AppHandle, label: &str) {
     if let Ok(d) = app.state::<crate::AppState>().db.lock() {
         for t in each_tab(&s).filter(|t| t["pinned"] != true) {
             let (url, title) = (t["url"].as_str().unwrap_or(""), t["title"].as_str().unwrap_or(""));
-            if url.starts_with("http") { let _ = d.closed_push(if title.is_empty() { url } else { title }, url); }
+            if url.starts_with("http") || url.starts_with("file:") { let _ = d.closed_push(if title.is_empty() { url } else { title }, url); }
         }
     }
     for w in s["workspaces"].as_array_mut().into_iter().flatten() {
@@ -191,6 +191,19 @@ fn place(app: &AppHandle, cursor: PhysicalPosition<f64>, size: PhysicalSize<u32>
     PhysicalPosition::new(fit(cursor.x - 110.0 * k, p.x, s.width, size.width), fit(cursor.y - 24.0 * k, p.y, s.height, size.height))
 }
 
+/// Arayuzun ustune birakilan dosya arayuzun yerine degil, yeni sekmede acilir
+pub fn open_dropped<'a>(b: tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>, app: &AppHandle, label: &str) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    let (app, label) = (app.clone(), label.to_string());
+    let open = move |u: &tauri::Url| {
+        let file = crate::urls::is_file(u);
+        if file { let _ = app.emit_to(label.as_str(), "open-tab", serde_json::json!({ "url": u.as_str(), "private": false })); }
+        file
+    };
+    let open2 = open.clone();
+    b.on_navigation(move |u| !open(u))
+        .on_new_window(move |u, _| if open2(&u) { tauri::webview::NewWindowResponse::Deny } else { tauri::webview::NewWindowResponse::Allow })
+}
+
 /// Yeni Frost penceresi. Ayni WebView2 ortamini kullanir: oturumlar ve cerezler ortaktir.
 pub fn open(app: &AppHandle, from: Option<&Window>, payload: Option<Value>, cursor: Option<PhysicalPosition<f64>>) -> Result<(), String> {
     static N: AtomicU32 = AtomicU32::new(1);
@@ -203,7 +216,7 @@ pub fn open(app: &AppHandle, from: Option<&Window>, payload: Option<Value>, curs
     let mut b = tauri::WebviewWindowBuilder::from_config(app, &conf).map_err(|e| e.to_string())?
         .additional_browser_args(&crate::browser::browser_args());
     if let Some(Some(p)) = crate::browser::PROXY.get() { b = b.proxy_url(p.clone()); }
-    let w = b.build().map_err(|e| { if let Ok(mut m) = BOOT.lock() { m.remove(&label); } format!("Pencere açılamadı: {e}") })?;
+    let w = open_dropped(b, app, &label).build().map_err(|e| { if let Ok(mut m) = BOOT.lock() { m.remove(&label); } format!("Pencere açılamadı: {e}") })?;
     crate::browser::low_memory_ui(w.as_ref());
 
     // Boyut: kaynak pencereninki; o ekrani kapliyorsa ekranin dortte ucu

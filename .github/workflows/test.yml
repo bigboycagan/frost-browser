@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [pencere, guncelleme]
+        part: [pencere, guncelleme, dosya]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,10 +34,13 @@ jobs:
         run: |
           # Guncelleme denemesi: ayni kod, eski surum numarasi
           if ('${{ matrix.part }}' -eq 'guncelleme') { '{"version":"0.9.1"}' | Set-Content test.json } else { '{}' | Set-Content test.json }
-          npx tauri build --debug --no-bundle --config test.json
+          # Dosya denemesi: kurulum dosyasi da yapilir, cunku HTML dosyalarini Frost'a baglayan odur
+          $bundle = if ('${{ matrix.part }}' -eq 'dosya') { '--bundles', 'nsis' } else { '--no-bundle' }
+          npx tauri build --debug @bundle --config test.json
           if ($LASTEXITCODE) { exit 1 }
           New-Item -ItemType Directory -Force run | Out-Null
           Copy-Item src-tauri/target/debug/FrostBrowser.exe run/
+          if ('${{ matrix.part }}' -eq 'dosya') { Get-ChildItem src-tauri/target/debug/bundle/nsis/*.exe | Select-Object -First 1 | Copy-Item -Destination run/Frost-Setup.exe }
       - run: pip install playwright pillow
       - name: Try Frost
         env: { PYTHONIOENCODING: utf-8 }

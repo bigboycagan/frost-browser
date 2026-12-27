@@ -184,7 +184,9 @@ pub unsafe fn attach(core: &ICoreWebView2, app: AppHandle, label: String) {
             }
         }
         if !matches!(st.0, 0 | 9 | 14) { crate::diag::log(&format!("sayfa acilamadi: hata {}", st.0)); }
+        let missing = url::Url::parse(&url).ok().filter(crate::urls::is_file).and_then(|u| u.to_file_path().ok()).is_some_and(|p| !p.exists());
         let kind = match st.0 {
+            _ if missing => "nofile",
             // bilinmeyen / yarida kesildi (indirmeye donen linkler) / iptal: acik sayfa yerinde kalir
             0 | 9 | 14 => { tell("stopped"); return Ok(()) }
             1..=5 => "cert",

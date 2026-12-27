@@ -77,8 +77,21 @@ pub fn blocks(host: &str) -> bool {
     }
 }
 
+/// YouTube'un kendi adresindeki reklam istekleri (video ve sayfa istekleri gecer)
+pub fn blocks_url(host: &str, url: &str) -> bool {
+    if !enabled() || !(host == "youtube.com" || host.ends_with(".youtube.com") || host.ends_with(".youtube-nocookie.com")) { return false; }
+    let path = url.split_once("://").and_then(|(_, r)| r.find('/').map(|i| &r[i..])).unwrap_or("");
+    path.starts_with("/pagead/") || path.starts_with("/api/stats/ads")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn youtube() {
+        let b = |u: &str| super::blocks_url(u.split('/').nth(2).unwrap(), u);
+        assert!(b("https://www.youtube.com/pagead/viewthroughconversion/1/") && b("https://www.youtube.com/api/stats/ads?ver=2"));
+        assert!(!b("https://www.youtube.com/watch?v=pagead") && !b("https://www.youtube.com/api/stats/watchtime?x=/pagead/") && !b("https://ornek.com/pagead/"));
+    }
     #[test]
     fn sorted() { let mut v = super::DOMAINS.to_vec(); v.sort(); assert_eq!(v, super::DOMAINS); }
 }

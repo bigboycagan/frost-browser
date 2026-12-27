@@ -22,25 +22,8 @@ pub fn browser_args() -> String {
     BROWSER_ARGS.to_string()
 }
 
-/// YouTube'un video ici reklamlari ayni sunucudan geldigi icin alan adi listesiyle engellenemez.
-/// Bu betik reklam basladiginda videoyu sessize alip sonuna sarar, "Atla" dugmesine basar ve reklam kutularini gizler.
-const YT_SCRIPT: &str = r#"
-(() => {
-  if (window.top !== window || !/(^|\.)youtube\.com$/.test(location.hostname)) return;
-  const css = "ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-companion-slot-renderer,#player-ads,#masthead-ad,.ytp-ad-overlay-container,ytd-rich-item-renderer:has(ytd-ad-slot-renderer){display:none!important}";
-  const addCss = () => { if (document.documentElement && !document.getElementById("frost-yt")) { const st = document.createElement("style"); st.id = "frost-yt"; st.textContent = css; document.documentElement.appendChild(st); } };
-  const tick = () => {
-    addCss();
-    const player = document.querySelector(".html5-video-player");
-    if (!player || !player.classList.contains("ad-showing")) return;
-    const v = player.querySelector("video");
-    if (v) { v.muted = true; if (isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration; }
-    const skip = player.querySelector(".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern");
-    if (skip) skip.click();
-  };
-  setInterval(tick, 300);
-})();
-"#;
+/// YouTube reklamlari (aciklamasi dosyanin basinda)
+const YT_SCRIPT: &str = include_str!("youtube.js");
 
 /// Acilista belirlenen proxy (yoksa None). Degisiklik yeniden baslatinca gecerli olur.
 pub static PROXY: std::sync::OnceLock<Option<Url>> = std::sync::OnceLock::new();
@@ -320,7 +303,7 @@ pub fn create(app: &AppHandle, ui: &str, label: &str, url: &str, private: bool, 
     let (a4, l4) = (app.clone(), l.clone());
 
     let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url)).additional_browser_args(&browser_args());
-    if crate::adblock::enabled() { builder = builder.initialization_script(YT_SCRIPT); }
+    if crate::adblock::enabled() { builder = builder.initialization_script_for_all_frames(YT_SCRIPT); }
     if !SIMPLE.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(EXTRAS_SCRIPT); }
     if crate::adblock::POPUPS.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(crate::adblock::POPUP_SCRIPT); }
     if crate::adblock::COOKIE_BANNERS.load(std::sync::atomic::Ordering::Relaxed) { builder = builder.initialization_script(crate::adblock::COOKIE_SCRIPT); }
@@ -498,7 +481,7 @@ pub mod win {
                 args.Request()?.Uri(&mut uri)?;
                 let uri = take_pwstr(uri);
                 let host = uri.split("://").nth(1).and_then(|r| r.split(['/', ':', '?', '#']).next()).unwrap_or("");
-                if crate::adblock::blocks(host) {
+                if crate::adblock::blocks(host) || crate::adblock::blocks_url(host, &uri) {
                     let resp = env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
                     args.SetResponse(&resp)?;
                 }

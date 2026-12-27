@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [pencere, guncelleme, dosya]
+        part: [pencere, guncelleme, dosya, youtube]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,6 +26,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: src-tauri, cache-on-failure: true }
       - run: npm install
+      - run: npm install --no-save playwright && npx playwright install chromium && node tests/youtube.test.js
+        if: matrix.part == 'youtube'
       - run: cargo test
         if: matrix.part == 'pencere'
         working-directory: src-tauri

@@ -1,6 +1,7 @@
 """Frost'u gercek Windows'ta acar ve gercek fareyle dener (GitHub Actions).
 Kullanim: python windows_e2e.py pencere <FrostBrowser.exe>  |  python windows_e2e.py guncelleme <eski surumlu FrostBrowser.exe>
-            python windows_e2e.py dosya <Frost-Setup.exe ile ayni klasordeki FrostBrowser.exe>"""
+            python windows_e2e.py dosya <Frost-Setup.exe ile ayni klasordeki FrostBrowser.exe>
+            python windows_e2e.py youtube <FrostBrowser.exe>   (gercek YouTube)"""
 import base64, ctypes, ctypes.wintypes as wt, http.server, io, json, os, subprocess, sys, threading, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -269,6 +270,35 @@ with sync_playwright() as pw:
         shot("10-kalan-pencere")
         w2.evaluate("void setTimeout(() => appWindow.close(), 50)")
         ok("son pencere kapaninca Frost bitti", until(lambda: proc.poll() is not None, 10))
+
+    elif PART == "youtube":
+        # --- Gercek YouTube: reklam hic baslamadan video oynar
+        def raw(v):  # ayni sayfanin engelleyicisiz hali: reklam bilgisi geliyor mu
+            q = urllib.request.Request(f"https://www.youtube.com/watch?v={v}", headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36", "Cookie": "SOCS=CAI"})
+            t = urllib.request.urlopen(q, timeout=20).read().decode("utf-8", "replace")
+            return {k: t.count(f'"{k}"') for k in ("adPlacements", "adSlots", "playerAds")}
+        WATCH = """() => { if (window.__w) return; const w = window.__w = { ads: 0, first: null, t0: performance.now() };
+            setInterval(() => { const p = document.querySelector('#movie_player'), v = p?.querySelector('video'); if (!v) return;
+              if (p.classList.contains('ad-showing') || p.getStatsForNerds?.()?.debug_info?.startsWith('SSAP, AD')) w.ads++;
+              else if (w.first === null && v.currentTime > 0.3) w.first = Math.round(performance.now()); }, 50); }"""
+        STATE = """() => { const p = document.querySelector('#movie_player'), v = p?.querySelector('video'), r = p?.getPlayerResponse?.() || {};
+            return { ...window.__w, t0: undefined, time: v?.currentTime, paused: v?.paused, muted: v?.muted, status: r.playabilityStatus?.status, reason: r.playabilityStatus?.reason, adKeys: ['adPlacements','adSlots','playerAds'].filter(k => k in r), css: !!document.getElementById('frost-yt') } }"""
+        yt = None
+        for i, v in enumerate(["jNQXAC9IVRw", "dQw4w9WgXcQ", "9bZkp7q19f0", "kJQP7kiw5Fk"]):
+            try: print("     engelsiz sayfada:", v, raw(v), flush=True)
+            except Exception as e: print("     engelsiz sayfa okunamadi", repr(e)[:200], flush=True)
+            url = f"https://www.youtube.com/watch?v={v}"
+            if yt is None:
+                main.evaluate("u => openTab({url:u})", url); yt = until(lambda: next((p for p in pages() if "youtube.com" in p.url), None), 30)
+            else: yt.evaluate("u => { location.href = u }", url)
+            time.sleep(3); yt.evaluate(WATCH); yt.evaluate("document.querySelector('#movie_player')?.playVideo?.()")
+            until(lambda: (yt.evaluate(STATE).get("time") or 0) > 8, 30); st = yt.evaluate(STATE); shot(f"y{i + 1}-{v}")
+            ok(f"betik calisiyor {v}", st["css"], st)
+            if st["status"] != "OK": print("     YouTube bu makineye videoyu vermedi:", st["status"], st["reason"], flush=True); continue
+            ok(f"reklam bilgisi yok {v}", st["adKeys"] == [], st["adKeys"])
+            ok(f"reklamsiz oynadi {v}", (st["time"] or 0) > 8 and not st["ads"], st)
+        yt.evaluate("location.href = 'https://www.youtube.com/results?search_query=laptop'"); time.sleep(6); shot("y5-arama")
+        ok("aramada gorunen reklam yok", yt.evaluate("[...document.querySelectorAll('ytd-ad-slot-renderer')].filter(e => e.offsetHeight).length") == 0)
 
     else:
         # --- Guncelleme: eski surum gibi acilir, GitHub'daki gercek yayini bulur ve kurar

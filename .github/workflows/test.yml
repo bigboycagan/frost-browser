@@ -35,7 +35,7 @@ jobs:
           # Guncelleme denemesi: ayni kod, eski surum numarasi
           if ('${{ matrix.part }}' -eq 'guncelleme') { '{"version":"0.9.1"}' | Set-Content test.json } else { '{}' | Set-Content test.json }
           # Dosya denemesi: kurulum dosyasi da yapilir, cunku HTML dosyalarini Frost'a baglayan odur
-          $bundle = if ('${{ matrix.part }}' -eq 'dosya') { '--bundles', 'nsis' } else { '--no-bundle' }
+          $bundle = @(if ('${{ matrix.part }}' -eq 'dosya') { '--bundles', 'nsis' } else { '--no-bundle' })
           npx tauri build --debug @bundle --config test.json
           if ($LASTEXITCODE) { exit 1 }
           New-Item -ItemType Directory -Force run | Out-Null

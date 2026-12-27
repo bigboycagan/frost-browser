@@ -19,7 +19,11 @@ pub async fn check(app: &AppHandle) -> Result<Option<Info>, String> {
     let has_key = app.config().plugins.0.get("updater").and_then(|u| u.get("pubkey")).and_then(|k| k.as_str()).is_some_and(|k| !k.trim().is_empty());
     if !has_key { return Err("no key".into()); }
     let updater = app.updater().map_err(|e| e.to_string())?;
-    let res = tokio::time::timeout(Duration::from_secs(20), updater.check()).await.map_err(|_| "timeout".to_string()).and_then(|r| r.map_err(|e| e.to_string()));
+    let res = tokio::time::timeout(Duration::from_secs(20), updater.check()).await.map_err(|_| "timeout".to_string()).and_then(|r| r.map_err(|e| match e {
+        // GitHub cevap verdi ama yayinin dosyalari (latest.json) daha eklenmemis: sorun internet degil
+        tauri_plugin_updater::Error::ReleaseNotFound => "notready".into(),
+        e => e.to_string(),
+    }));
     match res {
         Ok(Some(u)) => {
             let info = Info { version: u.version.clone(), notes: u.body.clone().unwrap_or_default() };

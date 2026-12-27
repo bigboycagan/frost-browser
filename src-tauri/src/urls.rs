@@ -26,6 +26,36 @@ pub fn is_tab_safe(url: &Url) -> bool {
     }
 }
 
+/// Bilgisayardaki dosyalar (file://). Yalnizca kullanicinin actigi (cift tik, surukleme, adres cubugu) ya da baska bir
+/// yerel sayfanin gosterdigi adresler buraya gelir: sitelerin file:// adresine gitmesini tarayici motoru zaten engeller.
+pub fn is_file(url: &Url) -> bool {
+    url.scheme() == "file"
+}
+
+/// Dosya yolunu adrese cevirir: C:\Klasor\index.html, \\sunucu\paylasim\a.html ya da file:///C:/...
+pub fn file_url(input: &str) -> Option<Url> {
+    let text = input.trim().trim_matches('"').trim();
+    if text.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:")) {
+        return Url::parse(text).ok().filter(|u| is_file(u) && u.path().len() > 1);
+    }
+    let path = std::path::Path::new(text);
+    if path.is_absolute() { Url::from_file_path(path).ok() } else { None }
+}
+
+/// Komut satirindaki adresler ve dosyalar. Dosya yolu goreli olabilir; yalnizca gercekten var olan dosyalar acilir.
+pub fn from_args(args: &[String], cwd: &std::path::Path) -> Vec<String> {
+    args.iter().skip(1).filter_map(|a| {
+        let a = a.trim_matches('"');
+        if let Ok(u) = Url::parse(a) {
+            if matches!(u.scheme(), "http" | "https") { return Some(u.to_string()); }
+            if is_file(&u) { return file_url(a).map(|u| u.to_string()); }
+        }
+        let path = cwd.join(a);
+        if a.is_empty() || !path.is_file() { return None; }
+        Url::from_file_path(path).ok().map(|u| u.to_string())
+    }).collect()
+}
+
 fn looks_like_host(s: &str) -> bool {
     let host = s.split(['/', '?', '#']).next().unwrap_or("");
     let host_only = host.rsplit_once(':').map_or(host, |(h, port)| {
@@ -52,6 +82,7 @@ pub fn resolve(input: &str, engine: &str) -> Url {
     if text.is_empty() {
         return search_url(engine, "");
     }
+    if let Some(url) = file_url(text) { return url; }
     let has_space = text.chars().any(char::is_whitespace);
     if !has_space {
         if let Ok(url) = Url::parse(text) {
@@ -110,10 +141,28 @@ mod tests {
         assert!(resolve("weather tomorrow", "google").as_str().starts_with("https://www.google.com/search?q=weather+tomorrow"));
         assert!(resolve("yarın hava", "duckduckgo").as_str().starts_with("https://duckduckgo.com/?q="));
         assert!(resolve("javascript:alert(1)", "google").as_str().starts_with("https://www.google.com/search"));
-        assert!(resolve("file:///C:/Windows", "google").as_str().starts_with("https://www.google.com/search"));
         assert!(resolve("merhaba", "google").as_str().starts_with("https://www.google.com/search?q=merhaba"));
         assert!(resolve("türkçe.com.tr", "google").as_str().starts_with("https://xn--"));
         assert!(resolve("1.5", "google").as_str().contains("search"));
+    }
+
+    #[test]
+    fn opens_local_files() {
+        assert_eq!(resolve("file:///C:/Sitem/index.html", "google").as_str(), "file:///C:/Sitem/index.html");
+        assert!(resolve("file:", "google").as_str().starts_with("https://www.google.com/search"));
+        let dir = std::env::temp_dir().join("frost deneme ş");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("index.html");
+        std::fs::write(&file, "x").unwrap();
+        let want = Url::from_file_path(&file).unwrap();
+        let path = file.to_string_lossy().to_string();
+        assert_eq!(resolve(&path, "google"), want);
+        assert_eq!(resolve(&format!("\"{path}\""), "google"), want);
+        let args = |list: &[&str]| from_args(&std::iter::once("frost.exe").chain(list.iter().copied()).map(String::from).collect::<Vec<_>>(), &dir);
+        assert_eq!(args(&[&path]), [want.as_str()]);
+        assert_eq!(args(&["index.html", "https://a.com/", "yok.html", "--flag", "", "javascript:alert(1)"]), [want.as_str(), "https://a.com/"]);
+        #[cfg(windows)]
+        assert_eq!(resolve(r"C:\Sitem\a b.html", "google").as_str(), "file:///C:/Sitem/a%20b.html");
     }
 
     #[test]

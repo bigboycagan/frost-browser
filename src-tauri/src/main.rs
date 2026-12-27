@@ -286,7 +286,7 @@ fn history_remove(caller: Webview, state: State<'_, AppState>, id: i64) -> R<()>
 #[tauri::command]
 fn closed_push(caller: Webview, state: State<'_, AppState>, title: String, url: String) -> R<()> {
     only_ui(&caller)?;
-    let url = web_url(&url)?;
+    let url = if url.starts_with("file:") { urls::file_url(&url).ok_or("Geçersiz adres")?.to_string() } else { web_url(&url)? };
     db(&state)?.closed_push(&title, &url)
 }
 
@@ -404,18 +404,13 @@ async fn import_run(caller: Webview, app: AppHandle, id: String, bookmarks: bool
     .map_err(|e| e.to_string())?
 }
 
-/// Komut satirindan gelen http/https adresleri (Frost varsayilan tarayiciyken link tiklaninca)
-fn urls_from_args(args: &[String]) -> Vec<String> {
-    args.iter().skip(1).filter_map(|a| {
-        let u = url::Url::parse(a.trim_matches('"')).ok()?;
-        matches!(u.scheme(), "http" | "https").then(|| u.to_string())
-    }).collect()
-}
-
+/// Frost acilirken verilen adresler ve dosyalar (linke ya da HTML dosyasina cift tiklaninca)
 #[tauri::command]
 fn startup_urls(caller: Webview) -> R<Vec<String>> {
     only_ui(&caller)?;
-    Ok(urls_from_args(&std::env::args().collect::<Vec<_>>()))
+    // args_os: bozuk karakterli bir dosya adi Frost'u cokertmesin
+    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+    Ok(urls::from_args(&args, &std::env::current_dir().unwrap_or_default()))
 }
 
 #[derive(serde::Serialize)]
@@ -797,9 +792,9 @@ fn open_default_apps(caller: Webview, app: AppHandle) -> R<()> {
 fn main() {
     tauri::Builder::default()
         // Ikinci kez acilinca (or. baska uygulamada link tiklandi) adresi acik pencereye gonder
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             if let Some((label, w)) = wins::last(app) {
-                for url in urls_from_args(&args) {
+                for url in urls::from_args(&args, std::path::Path::new(&cwd)) {
                     let _ = app.emit_to(label.as_str(), "open-tab", serde_json::json!({ "url": url, "private": false }));
                 }
                 let _ = w.unminimize();
@@ -843,7 +838,7 @@ fn main() {
             let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
                 .additional_browser_args(&browser::browser_args());
             if let Some(p) = proxy { main = main.proxy_url(p); }
-            let main = main.build()?;
+            let main = wins::open_dropped(main, app.handle(), "main").build()?;
             // Arayuz basit bir sayfa: WebView2'den onbelleklerini kucuk tutmasini iste (gorunurken de gecerli)
             browser::low_memory_ui(main.as_ref());
             #[cfg(windows)]

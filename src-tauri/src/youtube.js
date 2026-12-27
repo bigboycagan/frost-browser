@@ -35,7 +35,7 @@
   let plan = 0, asked = null; // asked: reklamsiz istenen son video
   const ask = (o) => {
     const q = o?.playerRequest || o, play = q?.playbackContext?.contentPlaybackContext;
-    if (!play || typeof q.videoId !== "string" || !/^WEB/.test(q.context?.client?.clientName || "") || /\/shorts\//.test(play.currentUrl || location.pathname)) return;
+    if (!play || typeof q.videoId !== "string" || !/^WEB/.test((q.context || o.context)?.client?.clientName || "") || /\/shorts\//.test(play.currentUrl || location.pathname)) return;
     PLANS[plan](q, play);
     asked = { id: q.videoId, plan };
   };

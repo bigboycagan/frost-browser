@@ -291,14 +291,16 @@ with sync_playwright() as pw:
             if yt is None:
                 main.evaluate("u => openTab({url:u})", url); yt = until(lambda: next((p for p in pages() if "youtube.com" in p.url), None), 30)
             else: yt.evaluate("u => { location.href = u }", url)
-            time.sleep(3); yt.evaluate(WATCH); yt.evaluate("document.querySelector('#movie_player')?.playVideo?.()")
+            # Sayfa degisirken calistirilan betik yarida kalir: yeni sayfa oturana kadar denenir
+            until(lambda: v in yt.url and yt.evaluate("document.readyState") == "complete", 20); time.sleep(1)
+            until(lambda: yt.evaluate(WATCH) or True, 10); until(lambda: yt.evaluate("document.querySelector('#movie_player')?.playVideo?.()") or True, 10)
             until(lambda: (yt.evaluate(STATE).get("time") or 0) > 8, 30); st = yt.evaluate(STATE); shot(f"y{i + 1}-{v}")
             ok(f"betik calisiyor {v}", st["css"], st)
             if st["status"] != "OK": print("     YouTube bu makineye videoyu vermedi:", st["status"], st["reason"], flush=True); continue
             ok(f"reklam bilgisi yok {v}", st["adKeys"] == [], st["adKeys"])
             ok(f"reklamsiz oynadi {v}", (st["time"] or 0) > 8 and not st["ads"], st)
-        yt.evaluate("location.href = 'https://www.youtube.com/results?search_query=laptop'"); time.sleep(6); shot("y5-arama")
-        ok("aramada gorunen reklam yok", yt.evaluate("[...document.querySelectorAll('ytd-ad-slot-renderer')].filter(e => e.offsetHeight).length") == 0)
+        yt.evaluate("location.href = 'https://www.youtube.com/results?search_query=laptop'"); time.sleep(8); shot("y5-arama")
+        ok("aramada gorunen reklam yok", until(lambda: [yt.evaluate("[...document.querySelectorAll('ytd-ad-slot-renderer')].filter(e => e.offsetHeight).length")], 10) == [0])
 
     else:
         # --- Guncelleme: eski surum gibi acilir, GitHub'daki gercek yayini bulur ve kurar
